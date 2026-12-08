@@ -236,6 +236,20 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .pfpa .btn{padding:0 8px}
 .pfpa .btn.on{background:#fbf3dc;border-color:#e8cf86;color:#7a5a08}
 .slow{text-align:center;color:var(--muted);font-size:14px;margin-top:-20px}
+.pkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:12px;max-height:48vh;overflow:auto;padding:2px}
+.pkit{position:relative;border-radius:8px;overflow:hidden;aspect-ratio:1;background:#eee;outline:0 solid var(--accent,#1a1a1a);transition:outline-width .1s}
+.pkit img{width:100%;height:100%;object-fit:cover;display:block}
+.pkit.on{outline-width:3px;outline-offset:-3px}
+.pkit b{position:absolute;top:6px;inset-inline-end:6px;min-width:24px;height:24px;border-radius:12px;background:var(--accent,#1a1a1a);color:#fff;font-size:13px;line-height:24px;display:none}
+.pkit.on b{display:block}
+.pksel{margin-top:12px}
+.pkrow{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.pks{position:relative;flex:none;width:86px;text-align:center}
+.pks img{width:86px;height:86px;object-fit:cover;border-radius:8px;display:block}
+.pks span{position:absolute;top:4px;inset-inline-start:4px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;border-radius:10px;padding:0 7px}
+.pks div{display:flex;justify-content:center;gap:2px;margin-top:3px}
+.pks button{width:26px;height:24px;border-radius:6px;border:1px solid #ddd;background:#fff;font-size:13px}
+.pks button:disabled{opacity:.35}
 #toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#171717;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.3s;z-index:80;max-width:90vw;text-align:center;line-height:1.5}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
@@ -851,8 +865,8 @@ async function pfPrep(file) {
 }
 
 /* העלאת תמונות לאלבום (חדש או קיים) */
-async function pfUploadPhotos(cat, album, files, isNew) {
-  const imgs = files.filter(f => IMG_OK.test(f.name)).sort((a, b) => natCmp(a.name, b.name));
+async function pfUploadPhotos(cat, album, files, isNew, keepOrder) {
+  const imgs = keepOrder ? files : files.filter(f => IMG_OK.test(f.name)).sort((a, b) => natCmp(a.name, b.name));
   if (!imgs.length) { toast('לא נבחרו תמונות JPG/PNG', true); return false; }
   pfBusy = true;
   modal('מעלה לתיק העבודות', `<div class="mbody"><div class="upl-bar"><i id="pfpb" style="width:0"></i></div><p class="note" id="pfpt" style="margin-top:10px">מכין…</p></div>`, '');
@@ -960,13 +974,134 @@ function drawPfAlbum(cs, as) {
   });
 }
 
+
+/* ───── התראות במכשיר הזה ───── */
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64ToBytes = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function enablePush() {
+  if (!pushSupported()) {
+    const ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+    return toast(ios ? 'באייפון/אייפד: קודם מוסיפים את הדף למסך הבית (שיתוף ← הוספה למסך הבית), ופותחים משם' : 'הדפדפן הזה לא תומך בהתראות', true);
+  }
+  try {
+    const k = await call('adminPushKey');
+    if (!k.pub) return toast('ההתראות נשלחות דרך המעלה במק. ודאו שהוא מותקן ופועל, ונסו שוב בעוד דקה', true);
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return toast('ההתראות נחסמו. אפשר לאשר אותן בהגדרות הדפדפן', true);
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const cur = btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      if (cur !== k.pub) { await sub.unsubscribe(); sub = null; }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(k.pub) });
+    await call('adminPushSubscribe', sub.toJSON(), deviceName());
+    ss.set('pushOn', '1');
+    toast('ההתראות הופעלו במכשיר הזה ✓');
+    return true;
+  } catch (e) { fail(e); }
+}
+navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.goto) location.href = e.data.goto; });
+
+/* ───── בחירת תמונות לתיק העבודות מתוך גלריה שעלתה ───── */
+const pfPendingGallery = () => DATA && DATA.settings.pfOn && DATA.galleries.find(g =>
+  g.storage === 'r2' && g.count > 0 && !g.pfOffer && !g.purged && Date.now() - new Date(g.createdAt).getTime() < 7 * 864e5 && !ss.get('pfLater_' + g.id));
+
+async function openPick(g) {
+  if (!DATA.settings.pfOn) return toast('קודם מחברים את תיק העבודות בהגדרות', true);
+  const m = modal('תמונות לתיק העבודות', '<div class="mbody"><div class="spinner" style="margin:40px auto"></div></div>', '', 'wide');
+  let man, items = [];
+  try {
+    [man] = await Promise.all([readManifest(g), PF ? null : call('adminPfLoad').then(r => { PF = r; })]);
+    (man.sections || []).forEach(s => (s.items || []).forEach(i => items.push(i)));
+  } catch (e) { closeModal(); return fail(e); }
+  if (!$('#modal').classList.contains('open')) return;
+  if (!items.length) { closeModal(); return toast('אין עדיין תמונות בגלריה הזו', true); }
+  const cats = PF.data.categories, MAX = 10, sel = [];
+  $('.mbody', m).innerHTML = `
+    <p class="note">"${esc(g.title || g.slug)}" עלתה. בחרו עד ${MAX} תמונות שיופיעו בתיק העבודות – לפי סדר הלחיצה. אפשר לסדר אחר כך.</p>
+    <div class="frow" style="margin-top:12px">
+      <div class="fl"><label>קטגוריה</label><select class="inp" id="pkc">${cats.map((c, i) => `<option value="${i}">${esc(c.title)}</option>`).join('')}</select></div>
+      <div class="fl"><label>אלבום</label><select class="inp" id="pka"></select></div>
+    </div>
+    <div class="fl" id="pknw" style="margin-top:10px"><label>שם האלבום החדש (מוצג באתר)</label><input class="inp" id="pkn" value="${esc(g.title || '')}"></div>
+    <div class="pksel" id="pksel"></div>
+    <div class="pkgrid" id="pkg">${items.map((it, i) => `<button type="button" class="pkit" data-i="${i}"><img src="${esc(thumb(it.id, 400))}" loading="lazy" alt=""><b></b></button>`).join('')}</div>`;
+  $('.mfoot', m) && ($('.mfoot', m).innerHTML = '');
+  const foot = document.createElement('div'); foot.className = 'mfoot';
+  foot.innerHTML = `<button class="btn light" id="pklater">אולי בגלריה הבאה</button><button class="btn pri" id="pkok" disabled>הוספה לתיק העבודות</button>`;
+  $('.mcard', m).appendChild(foot);
+  const fillAlbums = () => {
+    const c = cats[+$('#pkc').value];
+    $('#pka').innerHTML = `<option value="new">➕ אלבום חדש</option>` + c.albums.map((a, i) => `<option value="${i}">${esc(a.title)}</option>`).join('');
+    $('#pknw').style.display = '';
+  };
+  $('#pkc').onchange = fillAlbums; fillAlbums();
+  $('#pka').onchange = () => { $('#pknw').style.display = $('#pka').value === 'new' ? '' : 'none'; };
+  const draw = () => {
+    $$('.pkit', m).forEach(b => { const k = sel.indexOf(+b.dataset.i); b.classList.toggle('on', k >= 0); b.querySelector('b').textContent = k >= 0 ? k + 1 : ''; });
+    $('#pksel').innerHTML = sel.length ? `<div class="note" style="margin-bottom:6px">הסדר באתר (הראשונה = כריכה, אם זה אלבום חדש):</div><div class="pkrow">${sel.map((ix, k) => `
+      <div class="pks"><img src="${esc(thumb(items[ix].id, 300))}" alt=""><span>${k + 1}</span>
+        <div><button type="button" data-l="${k}" ${k ? '' : 'disabled'}>→</button><button type="button" data-x="${k}">×</button><button type="button" data-r="${k}" ${k < sel.length - 1 ? '' : 'disabled'}>←</button></div></div>`).join('')}</div>` : '';
+    $('#pkok').disabled = !sel.length;
+    $('#pkok').textContent = sel.length ? `הוספת ${sel.length} תמונות לתיק העבודות` : 'הוספה לתיק העבודות';
+    $$('[data-l]', m).forEach(b => b.onclick = () => { const k = +b.dataset.l; [sel[k - 1], sel[k]] = [sel[k], sel[k - 1]]; draw(); });
+    $$('[data-r]', m).forEach(b => b.onclick = () => { const k = +b.dataset.r; [sel[k + 1], sel[k]] = [sel[k], sel[k + 1]]; draw(); });
+    $$('[data-x]', m).forEach(b => b.onclick = () => { sel.splice(+b.dataset.x, 1); draw(); });
+  };
+  $$('.pkit', m).forEach(b => b.onclick = () => {
+    const i = +b.dataset.i, k = sel.indexOf(i);
+    if (k >= 0) sel.splice(k, 1); else if (sel.length >= MAX) return toast(`אפשר עד ${MAX} תמונות`, true); else sel.push(i);
+    draw();
+  });
+  draw();
+  $('#pklater').onclick = async () => {
+    ss.set('pfLater_' + g.id, '1'); closeModal();
+    try { await call('adminPfMark', g.id, 'skip'); g.pfOffer = 'skip'; } catch (e) {}
+    toast('בסדר, אולי בגלריה הבאה 🙂');
+  };
+  $('#pkok').onclick = async () => {
+    const cat = cats[+$('#pkc').value], av = $('#pka').value, isNew = av === 'new';
+    let album;
+    if (isNew) {
+      const title = $('#pkn').value.trim();
+      if (!title) return toast('צריך שם לאלבום', true);
+      const nums = cat.albums.map(a => +((a.slug.match(/(\d+)$/) || [])[1] || 0));
+      album = { slug: 'album-' + String(Math.max(0, ...nums) + 1).padStart(2, '0'), title, photos: [] };
+    } else album = cat.albums[+av];
+    const picked = sel.map(ix => items[ix]);
+    closeModal();
+    // התמונות נלקחות מגרסת הצפייה (2048px) שכבר ב-Cloudflare – לא צריך את המקור
+    const blobs = [];
+    try {
+      for (const it of picked) {
+        const r = await fetch(thumb(it.id, 2000), { credentials: 'omit' });
+        if (!r.ok) throw new Error('לא הצלחתי לטעון את ' + it.n);
+        const b = await r.blob(); b.name = it.n; blobs.push(b);
+      }
+    } catch (e) { return fail(e); }
+    const ok = await pfUploadPhotos(cat, album, blobs, isNew, true);
+    if (ok) { try { await call('adminPfMark', g.id, 'done'); g.pfOffer = 'done'; } catch (e) {} }
+  };
+}
+
 /* ───── דף ההעלאות: כל ההעלאות מכל המכשירים, מתעדכן כל כמה שניות ───── */
 let UPT = null;
+let pickAsked = false;
 function route() {
   clearTimeout(UPT); UPT = null;
   if (location.hash === '#uploads') renderUploads();
   else if (location.hash.startsWith('#portfolio')) renderPortfolio();
-  else renderDash();
+  else if (location.hash.startsWith('#pick/')) {
+    const g = DATA.galleries.find(x => x.id === location.hash.slice(6));
+    history.replaceState(null, '', location.pathname); renderDash();
+    if (g) openPick(g);
+  } else {
+    renderDash();
+    // גלריה שסיימה לעלות ועוד לא הוצעה לתיק העבודות
+    const g = !pickAsked && pfPendingGallery();
+    if (g) { pickAsked = true; setTimeout(() => { if (!$('#modal').classList.contains('open')) openPick(g); }, 600); }
+  }
 }
 window.addEventListener('hashchange', () => { if (DATA) route(); });
 
@@ -1114,7 +1249,7 @@ function openMore(g) {
   const m = modal(esc(g.title || g.slug), `<div class="menu">
     <button data-m="open">${ic('ext')}פתיחת הגלריה</button>
     <button data-m="msg">${ic('msg')}העתקת הודעה ללקוח (קישור + סיסמה)</button>
-    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button><button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
+    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button><button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>${g.count ? `<button data-m="pick">${ic('image')}בחירת תמונות לתיק העבודות</button>` : ''}`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
     <button data-m="refresh">${ic('refresh')}רענון רשימת התמונות</button>
     <button data-m="archive">${ic('archive')}${archived ? 'החזרה מהארכיון' : 'העברה לארכיון (הגלריה תיסגר ללקוח)'}</button>
     <button data-m="del" class="red">${ic('trash')}מחיקת הגלריה</button></div>`);
@@ -1122,6 +1257,7 @@ function openMore(g) {
     const k = b.dataset.m;
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
+    if (k === 'pick') { closeModal(); return openPick(g); }
     if (k === 'add' || k === 'addf') {
       closeModal();
       const single = k === 'addf';
@@ -1485,6 +1621,11 @@ function openSettings() {
       <div class="pickrow"><button type="button" class="btn ghost sm" id="st-mac">${ic('download')}${LOCAL ? 'התקנה מחדש' : 'הורדת קובץ התקנה למק'}</button></div>
       <div id="st-devs" class="finfo"></div>
     </div>
+    <div class="fsec"><h4>התראות</h4>
+      <p class="finfo" style="margin-top:0">התראה בכל המכשירים כשגלריה מסיימת לעלות. מפעילים בכל מכשיר בנפרד (באייפון/אייפד – מתוך האפליקציה שבמסך הבית). ההתראות נשלחות דרך המעלה במק, אז הוא צריך לפעול.
+        ${pushSupported() && Notification.permission === 'granted' && ss.get('pushOn') ? '<b style="color:var(--ok)">✓ פעיל במכשיר הזה</b>' : ''}</p>
+      <div class="pickrow"><button type="button" class="btn ghost sm" id="st-push">${ic('check')}הפעלת התראות במכשיר הזה</button><button type="button" class="btn ghost sm" id="st-pusht">שליחת התראת בדיקה</button></div>
+    </div>
     <div class="fsec"><h4>תיק עבודות</h4>
       <p class="finfo" style="margin-top:0">עריכת האתר ${esc((s.pfSite || '').replace(/^https:\/\//, ''))} מתוך הלשונית "תיק עבודות". ${s.pfOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
       <div class="frow one"><div class="fl"><label>מפתח GitHub של תיק העבודות (ארגון yehudasitbon)</label><input class="inp ltr" type="password" data-s="pfToken" placeholder="${s.pfOn ? 'השאירו ריק כדי לא לשנות' : 'github_pat_...'}" autocomplete="off"></div></div>
@@ -1516,6 +1657,8 @@ function openSettings() {
   };
   $('#st-logo').oninput = lp; lp();
   $('#st-mac').onclick = downloadInstaller;
+  $('#st-push').onclick = enablePush;
+  $('#st-pusht').onclick = async () => { try { await call('adminPushTest'); toast('נשלחה. אמורה להגיע תוך חצי דקה (דרך המעלה במק)'); } catch (e) { fail(e); } };
   const drawDevs = () => call('adminDevices').then(r => {
     const box = $('#st-devs'); if (!box) return;
     box.innerHTML = (r.devices || []).length ? 'מחשבים מחוברים: ' + r.devices.map(d => `<span style="white-space:nowrap">${esc(d.name)}${d.seen ? ` (נראה ${esc(fmtTime(d.seen))})` : ''} <a href="#" data-rv="${esc(d.id)}">ביטול</a></span>`).join(' · ') : '';

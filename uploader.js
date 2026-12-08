@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -428,6 +428,60 @@ function startServer() {
   srv.listen(PORT, '127.0.0.1', () => log('listening on', PORT));
 }
 
+/* ───── התראות לכל המכשירים (Web Push, RFC 8291 + VAPID) ───── */
+const b64u = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Buffer.from(String(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+let EMAIL = '';
+function vapidKeys() {
+  if (!CFG.vapid) {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    CFG.vapid = { priv: privateKey.export({ format: 'jwk' }), pub: b64u(publicKey.export({ format: 'der', type: 'spki' }).subarray(-65)) };
+    try { fs.writeFileSync(CFG_F, JSON.stringify(CFG, null, 1), { mode: 0o600 }); } catch (e) { log('save vapid', e); }
+  }
+  return CFG.vapid;
+}
+function vapidAuth(endpoint) {
+  const v = vapidKeys(), aud = new URL(endpoint).origin;
+  const head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const body = b64u(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'mailto:' + (EMAIL || 'admin@example.com') }));
+  const key = crypto.createPrivateKey({ key: v.priv, format: 'jwk' });
+  const sig = crypto.sign('sha256', Buffer.from(head + '.' + body), { key, dsaEncoding: 'ieee-p1363' });
+  return `vapid t=${head}.${body}.${b64u(sig)}, k=${v.pub}`;
+}
+const hmac = (k, d) => crypto.createHmac('sha256', k).update(d).digest();
+function encryptPush(sub, payload) {
+  const ua = unb64u(sub.keys.p256dh), auth = unb64u(sub.keys.auth);
+  const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys();
+  const as = ecdh.getPublicKey(), shared = ecdh.computeSecret(ua);
+  const ikm = hmac(hmac(auth, shared), Buffer.concat([Buffer.from('WebPush: info\0'), ua, as, Buffer.from([1])]));
+  const salt = crypto.randomBytes(16), prk = hmac(salt, ikm);
+  const cek = hmac(prk, Buffer.concat([Buffer.from('Content-Encoding: aes128gcm\0'), Buffer.from([1])])).subarray(0, 16);
+  const nonce = hmac(prk, Buffer.concat([Buffer.from('Content-Encoding: nonce\0'), Buffer.from([1])])).subarray(0, 12);
+  const c = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const ct = Buffer.concat([c.update(Buffer.concat([Buffer.from(payload), Buffer.from([2])])), c.final(), c.getAuthTag()]);
+  const rs = Buffer.alloc(4); rs.writeUInt32BE(4096);
+  return Buffer.concat([salt, rs, Buffer.from([as.length]), as, ct]);
+}
+async function sendPush(sub, msg) {
+  const body = encryptPush(sub, JSON.stringify(msg));
+  const r = await fetch(sub.endpoint, { method: 'POST', body, headers: { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'high', Authorization: vapidAuth(sub.endpoint), ...(msg.tag ? { Topic: String(msg.tag).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) } : {}) } });
+  return r.status;
+}
+async function pushLoop() {
+  if (!CFG.token) return;
+  try {
+    const r = await api('pushPull');
+    if (!r.queue.length || !r.subs.length) return;
+    const dead = [];
+    for (const msg of r.queue) for (const sub of r.subs) {
+      try { const st = await sendPush(sub, msg); if (st === 404 || st === 410) dead.push(sub.endpoint); else if (st >= 300) log('push', st, sub.endpoint.slice(0, 40)); }
+      catch (e) { log('push err', e.message); }
+    }
+    if (dead.length) await api('pushDrop', [...new Set(dead)]);
+    log('pushed', r.queue.length, 'msgs to', r.subs.length, 'devices');
+  } catch (e) { if (!isNetErr(e)) log('pushPull', e.message); }
+}
+
 /* ───── עדכון עצמי ───── */
 const vnum = v => String(v).split('.').map(n => +n || 0).reduce((a, n) => a * 1000 + n, 0);
 async function selfUpdate() {
@@ -460,13 +514,17 @@ async function main() {
   startServer();
   if (CFG.token) {
     for (let a = 1; ; a++) {
-      try { const h = await api('deviceHello', { version: VERSION }); PUB = h.pub; if (h.name && !CFG.device) CFG.device = h.name; break; }
+      try { const h = await api('deviceHello', { version: VERSION }); PUB = h.pub; EMAIL = h.email || ''; if (h.name && !CFG.device) CFG.device = h.name; break; }
       catch (e) { log('hello', e.message); if (e.server && /auth/.test(e.message)) { log('device token rejected'); break; } await sleep(Math.min(60000, 5000 * a)); }
     }
   }
   setInterval(selfUpdate, 6 * 3600e3).unref(); setTimeout(selfUpdate, 60e3).unref();
+  if (CFG.token) {
+    api('pushSetup', vapidKeys().pub).catch(e => log('pushSetup', e.message));
+    setInterval(pushLoop, 20000).unref(); setTimeout(pushLoop, 5000).unref();
+  }
   loop();
 }
 process.on('unhandledRejection', e => log('unhandled', e));
 if (require.main === module) main();
-module.exports = { scanFolder, exifOrientation, addJob, command, jobSummary, _q: () => Q, _setCfg: c => { CFG = c; } };
+module.exports = { scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };
