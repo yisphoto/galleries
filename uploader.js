@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -282,7 +282,7 @@ async function runJob(j) {
   }).catch(e => log('manifest', e)));
 
   const t0 = Date.now(); let sentAtStart = j.files.filter(f => f.st === 'done').reduce((a, f) => a + f.size, 0), sent = 0;
-  const repT = setInterval(() => { j._speed = (Date.now() - t0) > 3000 ? Math.round(sent / ((Date.now() - t0) / 1000)) : 0; report(j).catch(() => {}); }, 4000);
+  const repT = setInterval(() => { j._speed = (Date.now() - t0) > 3000 ? Math.round(sent / ((Date.now() - t0) / 1000)) : 0; report(j).catch(() => {}); }, 6000);
   report(j, true).catch(() => {});
   await fsp.mkdir(TMP, { recursive: true });
 
@@ -361,7 +361,7 @@ async function report(j, first) {
   if (r && r.cmd) { log('remote cmd', j.id, r.cmd); command(j.id, r.cmd); }
 }
 // גם עבודות מושהות מדווחות מדי פעם, כדי שאפשר יהיה לחדש אותן מהטלפון
-setInterval(() => { Q.jobs.filter(j => j.state === 'paused' || j.state === 'queued').forEach(j => report(j).catch(() => {})); }, 10000).unref();
+setInterval(() => { Q.jobs.filter(j => j.state === 'paused' || j.state === 'queued').slice(-3).forEach(j => report(j).catch(() => {})); }, 25000).unref();
 
 function notify(title, msg) {
   if (!MAC) return;
