@@ -7,10 +7,10 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
-const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http');
+const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
 const { execFile } = require('child_process');
 const crypto = require('crypto');
 
@@ -177,17 +177,60 @@ function command(id, cmd) {
   return jobSummary(j);
 }
 
+/* ───── הגבלת מהירות: לא לחנוק את האינטרנט בבית בזמן העלאה ───── */
+// בתחילת כל העלאה מודדים את המהירות המלאה, ואז מגבילים ל-70% ממנה, כדי שיישאר רוחב פס לטלפונים ולשאר המכשירים
+const LIM = {
+  rate: 0, allowance: 0, t: Date.now(), sent: 0,
+  async take(n) {
+    this.sent += n;
+    if (!this.rate) return;
+    for (;;) {
+      const now = Date.now();
+      this.allowance = Math.min(this.rate, this.allowance + (now - this.t) / 1000 * this.rate); this.t = now;
+      if (this.allowance >= n) { this.allowance -= n; return; }
+      await sleep(Math.max(5, Math.ceil((n - this.allowance) / this.rate * 1000)));
+    }
+  },
+};
+function calibrate() {
+  if (CFG.maxMBps > 0) { LIM.rate = CFG.maxMBps * 1e6; return; }
+  if (CFG.maxMBps === 0) { LIM.rate = 0; return; } // 0 = בלי הגבלה
+  LIM.rate = 0;
+  const s0 = LIM.sent, t0 = Date.now();
+  setTimeout(() => {
+    const measured = (LIM.sent - s0) / ((Date.now() - t0) / 1000);
+    if (measured > 0) { LIM.rate = Math.max(250e3, measured * (CFG.share || 0.7)); log('speed', (measured / 1e6).toFixed(2), 'MB/s → limit', (LIM.rate / 1e6).toFixed(2)); }
+  }, 25000).unref();
+}
+
 /* ───── העלאה ───── */
 const ACTIVE = new Map(); // job id -> Set(AbortController)
 function abortAll(j) { const s = ACTIVE.get(j.id); if (s) s.forEach(c => { try { c.abort(); } catch (e) {} }); }
-async function put(j, url, buf, type) {
-  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10 * 60000);
+function put(j, url, buf, type) {
   if (!ACTIVE.has(j.id)) ACTIVE.set(j.id, new Set());
-  ACTIVE.get(j.id).add(ctl);
-  try {
-    const r = await fetch(url, { method: 'PUT', body: buf, headers: { 'Content-Type': type }, signal: ctl.signal });
-    if (!r.ok) { const e = new Error('Cloudflare ' + r.status); e.status = r.status; throw e; }
-  } finally { clearTimeout(t); ACTIVE.get(j.id).delete(ctl); }
+  return new Promise((resolve, reject) => {
+    const u = new URL(url), mod = u.protocol === 'https:' ? https : http;
+    let done = false;
+    const fin = (e) => { if (done) return; done = true; ACTIVE.get(j.id).delete(ctl); e ? reject(e) : resolve(); };
+    const req = mod.request(u, { method: 'PUT', headers: { 'Content-Type': type, 'Content-Length': buf.length }, timeout: 120000 }, r => {
+      r.resume();
+      r.on('end', () => { if (r.statusCode < 300) fin(); else fin(Object.assign(new Error('Cloudflare ' + r.statusCode), { status: r.statusCode })); });
+      r.on('error', e => fin(e));
+    });
+    const ctl = { abort: () => req.destroy(new Error('aborted')) };
+    ACTIVE.get(j.id).add(ctl);
+    req.on('error', e => fin(e));
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    (async () => {
+      for (let o = 0; o < buf.length; o += 65536) {
+        const c = buf.subarray(o, o + 65536);
+        await LIM.take(c.length);
+        if (done) return;
+        if (!req.write(c)) await new Promise(r => req.once('drain', r));
+      }
+      req.end();
+    })().catch(e => req.destroy(e));
+  });
 }
 const isNetErr = e => !e.status && !e.server; // נפילת רשת/שינה – מנסים שוב בלי הגבלה
 async function getManifest(base) {
@@ -211,6 +254,7 @@ async function loop() {
 
 async function runJob(j) {
   j.state = 'uploading'; j.started = j.started || new Date().toISOString(); saveQueue();
+  calibrate();
   const info = await api('adminR2Presign', j.galleryId, [], true);
   const base = info.base, gid = info.gid;
   const man = await getManifest(base);
@@ -357,7 +401,7 @@ function startServer() {
     let b = {}; try { b = body ? JSON.parse(body) : {}; } catch (e) {}
     try {
       const u = req.url.split('?')[0];
-      if (u === '/status') return send(200, { ok: true, version: VERSION, device: CFG.device || os.hostname(), connected: !!CFG.token, jobs: Q.jobs.slice(-30).map(jobSummary) });
+      if (u === '/status') return send(200, { ok: true, version: VERSION, limitMBps: +(LIM.rate / 1e6).toFixed(2), device: CFG.device || os.hostname(), connected: !!CFG.token, jobs: Q.jobs.slice(-30).map(jobSummary) });
       if (req.method !== 'POST') return send(404, { error: 'not found' });
       if (u === '/pick') {
         const p = await pickFolder();
