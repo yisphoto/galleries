@@ -208,6 +208,27 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .steps{margin:0 0 12px;padding-inline-start:20px;line-height:1.9;font-size:14px}
 .steps code{background:#f2f2f2;padding:1px 6px;border-radius:5px}
 .macok{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#1d6b33;background:#e3f1e6;border-radius:999px;padding:3px 10px}
+.pfsec{background:var(--card);border-radius:16px;padding:14px 16px;margin-bottom:14px}
+.pfh{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.pfh .note{font-size:13px}
+.pfhero{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+.pfhi{position:relative;flex:none}
+.pfhi img{height:74px;border-radius:8px;display:block}
+.pfx{position:absolute;top:4px;inset-inline-end:4px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.65);color:#fff;font-size:15px;line-height:20px}
+.pfalbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.pfalb{cursor:pointer;border-radius:12px;overflow:hidden;background:var(--soft,#f2f1ee)}
+.pfac{aspect-ratio:3/2;background:#e6e4e0}
+.pfac img{width:100%;height:100%;object-fit:cover;display:block}
+.pfat{padding:8px 10px 2px;font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pfaa{display:flex;gap:4px;padding:4px 8px 8px}
+.pfgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.pfph{position:relative;background:var(--card);border-radius:12px;overflow:hidden}
+.pfph.cover{outline:2px solid var(--accent,#1a1a1a)}
+.pfph img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.pfcov{position:absolute;top:8px;inset-inline-start:8px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;padding:2px 8px;border-radius:999px}
+.pfpa{display:flex;flex-wrap:wrap;gap:4px;padding:6px}
+.pfpa .btn{padding:0 8px}
+.pfpa .btn.on{background:#fbf3dc;border-color:#e8cf86;color:#7a5a08}
 #toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#171717;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.3s;z-index:80;max-width:90vw;text-align:center;line-height:1.5}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
@@ -225,6 +246,7 @@ const SITE = location.origin + location.pathname.replace(/[^/]*$/, '');
 let T = '', DATA = null, FILTER = '';
 
 const ICONS = {
+  image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   upload:'<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   device:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   back:'<path d="M9 18l6-6-6-6"/>',
@@ -689,11 +711,245 @@ async function loadAll(silent) {
 }
 
 
+
+/* ───── תיק העבודות: עריכת yehudasitbon.github.io מתוך דף הניהול ───── */
+let PF = null; // { data, site, repo }
+const pfImg = p => PF.site + p;
+
+async function renderPortfolio(view) {
+  const s = DATA.settings;
+  $('#app').innerHTML = `
+    <header class="top"><div class="top-in">
+      <button class="btn ghost" id="pbk">${ic('back')}<span class="lbl">לגלריות</span></button>
+      <div class="brand">תיק עבודות<small>${esc((s.pfSite || '').replace(/^https:\/\//, ''))}</small></div>
+      ${s.pfOn ? `<a class="btn ghost" href="${esc(s.pfSite)}" target="_blank" rel="noopener">${ic('link')}<span class="lbl">לאתר</span></a>` : ''}
+    </div></header>
+    <div class="wrap" id="pfw"><div class="spinner"></div></div>`;
+  $('#pbk').onclick = () => { location.hash = ''; };
+  if (!s.pfOn) {
+    $('#pfw').innerHTML = `<div class="empty"><h3>תיק העבודות עוד לא מחובר</h3><p class="note" style="margin:10px 0 18px">צריך להדביק בהגדרות את מפתח ה-GitHub של הארגון yehudasitbon.</p><button class="btn pri" id="pgo">${ic('gear')}פתיחת ההגדרות</button></div>`;
+    $('#pgo').onclick = openSettings;
+    return;
+  }
+  try { if (!PF) PF = await call('adminPfLoad'); } catch (e) { $('#pfw').innerHTML = `<div class="empty"><p class="note">${esc(e.message)}</p></div>`; return; }
+  const m = /^#portfolio\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(location.hash);
+  if (m) drawPfAlbum(m[1], m[2]); else drawPfHome();
+}
+
+/* שמירה: commit אחד ב-GitHub. האתר מתעדכן תוך דקה-שתיים */
+let pfBusy = false;
+async function pfSave(message, files, deletes) {
+  pfBusy = true;
+  try {
+    await call('adminPfCommit', files || [], deletes || [], PF.data, message);
+    toast('נשמר ✓ האתר יתעדכן תוך 1–2 דקות');
+  } catch (e) {
+    fail(e);
+    PF = null; // טוענים מחדש את המצב האמיתי
+    await renderPortfolio();
+  } finally { pfBusy = false; }
+}
+
+function drawPfHome() {
+  const d = PF.data, cats = d.categories, hero = d.hero || [];
+  $('#pfw').innerHTML = `
+    <div class="toolbar"><div class="summary">הסדר כאן הוא הסדר באתר. כל שינוי נשמר מיד ומתפרסם תוך דקה-שתיים.</div>
+      <button class="btn pri" id="pcat">${ic('plus')}קטגוריה חדשה</button></div>
+    <div class="pfsec"><div class="pfh"><div><b>תמונות מסך הפתיחה</b><span class="note"> · מתחלפות בראש האתר. מוסיפים מתוך אלבום (★)</span></div></div>
+      <div class="pfhero">${hero.length ? hero.map((h, i) => `<div class="pfhi"><img src="${esc(pfImg(h.t))}" loading="lazy" alt=""><button class="pfx" data-hr="${i}" title="הסרה">×</button></div>`).join('') : '<span class="note">אין תמונות</span>'}</div></div>
+    ${cats.map((c, ci) => `
+      <div class="pfsec">
+        <div class="pfh"><div><b>${esc(c.title)}</b><span class="note"> · ${esc(c.tagline || '')}</span></div>
+          <div class="inline">
+            <button class="btn ghost sm" data-cu="${ci}" ${ci ? '' : 'disabled'} title="למעלה">↑</button>
+            <button class="btn ghost sm" data-cd="${ci}" ${ci < cats.length - 1 ? '' : 'disabled'} title="למטה">↓</button>
+            <button class="btn ghost sm" data-ce="${ci}" title="עריכה">${ic('edit')}</button>
+            <button class="btn ghost sm" data-cx="${ci}" title="מחיקה">${ic('trash')}</button>
+            <button class="btn ghost sm" data-ca="${ci}">${ic('plus')}אלבום</button>
+          </div></div>
+        <div class="pfalbs">${c.albums.map((a, ai) => `
+          <div class="pfalb" data-open="${esc(c.slug)}/${esc(a.slug)}">
+            <div class="pfac">${a.photos[0] ? `<img src="${esc(pfImg(a.photos[0].t))}" loading="lazy" alt="">` : ''}</div>
+            <div class="pfat">${esc(a.title)}</div>
+            <div class="pfaa">
+              <button class="btn ghost sm" data-au="${ci}:${ai}" ${ai ? '' : 'disabled'} title="קודם">→</button>
+              <button class="btn ghost sm" data-ad="${ci}:${ai}" ${ai < c.albums.length - 1 ? '' : 'disabled'} title="אחר כך">←</button>
+            </div>
+          </div>`).join('') || '<span class="note">אין אלבומים</span>'}</div>
+      </div>`).join('')}`;
+  const W = $('#pfw');
+  const guard = fn => async e => { e.stopPropagation(); if (pfBusy) return toast('רגע, שומר…'); await fn(e.currentTarget.dataset); };
+  $$('[data-open]', W).forEach(el => el.onclick = () => { location.hash = 'portfolio/' + el.dataset.open; });
+  $$('[data-hr]', W).forEach(b => b.onclick = guard(async ds => { d.hero.splice(+ds.hr, 1); drawPfHome(); await pfSave('הסרת תמונה ממסך הפתיחה'); }));
+  const move = (arr, i, j) => { const [x] = arr.splice(i, 1); arr.splice(j, 0, x); };
+  $$('[data-cu]', W).forEach(b => b.onclick = guard(async ds => { move(cats, +ds.cu, +ds.cu - 1); drawPfHome(); await pfSave('סידור קטגוריות'); }));
+  $$('[data-cd]', W).forEach(b => b.onclick = guard(async ds => { move(cats, +ds.cd, +ds.cd + 1); drawPfHome(); await pfSave('סידור קטגוריות'); }));
+  $$('[data-au]', W).forEach(b => b.onclick = guard(async ds => { const [ci, ai] = ds.au.split(':').map(Number); move(cats[ci].albums, ai, ai - 1); drawPfHome(); await pfSave('סידור אלבומים'); }));
+  $$('[data-ad]', W).forEach(b => b.onclick = guard(async ds => { const [ci, ai] = ds.ad.split(':').map(Number); move(cats[ci].albums, ai, ai + 1); drawPfHome(); await pfSave('סידור אלבומים'); }));
+  $$('[data-ce]', W).forEach(b => b.onclick = guard(async ds => pfEditCat(cats[+ds.ce])));
+  $$('[data-ca]', W).forEach(b => b.onclick = guard(async ds => pfNewAlbum(cats[+ds.ca])));
+  $$('[data-cx]', W).forEach(b => b.onclick = guard(async ds => {
+    const c = cats[+ds.cx];
+    if (!(await confirmBox('מחיקת קטגוריה', `<p class="note">למחוק את "${esc(c.title)}"${c.albums.length ? ` וכל ${c.albums.length} האלבומים שבה` : ''} מהאתר?</p>`, 'מחיקה', true))) return drawPfHome();
+    const del = []; c.albums.forEach(a => a.photos.forEach(p => del.push(p.f, p.t)));
+    cats.splice(+ds.cx, 1); d.hero = (d.hero || []).filter(h => h.cat !== c.slug);
+    drawPfHome(); await pfSave('מחיקת קטגוריה: ' + c.title, [], del);
+  }));
+  $('#pcat').onclick = () => pfEditCat(null);
+}
+
+function pfEditCat(c) {
+  const isNew = !c;
+  modal(isNew ? 'קטגוריה חדשה' : 'עריכת קטגוריה', `<div class="mbody">
+    <div class="fl"><label>שם</label><input class="inp" id="pcn" value="${esc(c ? c.title : '')}" placeholder="למשל: בר מצוות"></div>
+    <div class="fl" style="margin-top:12px"><label>שורת תיאור</label><input class="inp" id="pct" value="${esc(c ? c.tagline || '' : '')}"></div>
+    ${isNew ? `<div class="fl" style="margin-top:12px"><label>כתובת באנגלית (מופיעה בקישורים)</label><input class="inp ltr" id="pcs" placeholder="bar-mitzvah"></div>` : ''}
+  </div>`, `<button class="btn light" data-close>ביטול</button><button class="btn pri" id="pcok">שמירה</button>`);
+  $('#pcok').onclick = async () => {
+    const title = $('#pcn').value.trim(), tagline = $('#pct').value.trim();
+    if (!title) return toast('צריך שם', true);
+    if (isNew) {
+      const slug = String($('#pcs').value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'cat-' + rid(4);
+      if (PF.data.categories.some(x => x.slug === slug)) return toast('הכתובת הזו כבר קיימת', true);
+      PF.data.categories.push({ slug, title, tagline, albums: [] });
+    } else { c.title = title; c.tagline = tagline; }
+    closeModal(); drawPfHome();
+    await pfSave((isNew ? 'קטגוריה חדשה: ' : 'עריכת קטגוריה: ') + title);
+  };
+}
+
+/* תמונות לאתר: 2000px ותמונה קטנה 720px. ה-canvas מוחק את כל המטא-דאטה, כולל מיקום GPS */
+async function pfPrep(file) {
+  const bmp = await createImageBitmap(file);
+  const W = bmp.width, H = bmp.height;
+  const draw = (src, sw, sh, max) => {
+    const s = Math.min(1, max / Math.max(sw, sh)), w = Math.round(sw * s), h = Math.round(sh * s);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, w, h); return c;
+  };
+  const big = draw(bmp, W, H, 2000); bmp.close && bmp.close();
+  const small = draw(big, big.width, big.height, 720);
+  const b64 = c => new Promise(res => c.toBlob(b => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(b); }, 'image/jpeg', c === big ? .86 : .8));
+  return { w: big.width, h: big.height, f: await b64(big), t: await b64(small) };
+}
+
+/* העלאת תמונות לאלבום (חדש או קיים) */
+async function pfUploadPhotos(cat, album, files, isNew) {
+  const imgs = files.filter(f => IMG_OK.test(f.name)).sort((a, b) => natCmp(a.name, b.name));
+  if (!imgs.length) { toast('לא נבחרו תמונות JPG/PNG', true); return false; }
+  pfBusy = true;
+  modal('מעלה לתיק העבודות', `<div class="mbody"><div class="upl-bar"><i id="pfpb" style="width:0"></i></div><p class="note" id="pfpt" style="margin-top:10px">מכין…</p></div>`, '');
+  const files2 = [], added = [];
+  try {
+    for (let i = 0; i < imgs.length; i++) {
+      $('#pfpt').textContent = `${i + 1} מתוך ${imgs.length} · ${imgs[i].name}`;
+      const p = await pfPrep(imgs[i]);
+      const id = 'p-' + rid(8), base = `photos/${cat.slug}/${album.slug}/${id}`;
+      const [a, b] = await Promise.all([call('adminPfBlob', p.f), call('adminPfBlob', p.t)]);
+      files2.push({ path: base + '.jpg', sha: a.sha }, { path: base + '-t.jpg', sha: b.sha });
+      added.push({ f: base + '.jpg', t: base + '-t.jpg', w: p.w, h: p.h });
+      $('#pfpb').style.width = ((i + 1) / imgs.length * 100) + '%';
+    }
+    album.photos.push(...added);
+    if (isNew) cat.albums.push(album);
+    $('#pfpt').textContent = 'שומר באתר…';
+    await call('adminPfCommit', files2, [], PF.data, (isNew ? 'אלבום חדש: ' : 'תמונות חדשות: ') + album.title);
+    closeModal(); toast('נשמר ✓ האתר יתעדכן תוך 1–2 דקות');
+    return true;
+  } catch (e) {
+    closeModal(); fail(e); PF = null; return false;
+  } finally { pfBusy = false; }
+}
+
+function pfNewAlbum(cat) {
+  let files = [];
+  modal('אלבום חדש ב' + cat.title, `<div class="mbody">
+    <div class="fl"><label>שם האלבום (מוצג באתר)</label><input class="inp" id="pan" placeholder="למשל: יוסי ורחל"></div>
+    <div class="pickrow" style="margin-top:14px"><button type="button" class="btn ghost" id="paf">${ic('plus')}בחירת תמונות</button></div>
+    <p class="finfo" id="pas">מומלץ 6–12 תמונות נבחרות. התמונות מוקטנות ל-2000px, ומיקום ה-GPS נמחק מהן.</p>
+  </div>`, `<button class="btn light" data-close>ביטול</button><button class="btn pri" id="paok">יצירת האלבום</button>`);
+  $('#paf').onclick = async () => { files = await pickFiles(false); $('#pas').textContent = files.length ? `${files.length} תמונות נבחרו` : 'לא נבחרו תמונות'; };
+  $('#paok').onclick = async () => {
+    const title = $('#pan').value.trim();
+    if (!title) return toast('צריך שם לאלבום', true);
+    if (!files.length) return toast('בחרו תמונות', true);
+    const nums = cat.albums.map(a => +((a.slug.match(/(\d+)$/) || [])[1] || 0));
+    const slug = 'album-' + String(Math.max(0, ...nums) + 1).padStart(2, '0');
+    const ok = await pfUploadPhotos(cat, { slug, title, photos: [] }, files, true);
+    if (ok) location.hash = `portfolio/${cat.slug}/${slug}`; else renderPortfolio();
+  };
+}
+
+function drawPfAlbum(cs, as) {
+  const cat = PF.data.categories.find(c => c.slug === cs), al = cat && cat.albums.find(a => a.slug === as);
+  if (!al) { location.hash = 'portfolio'; return; }
+  const hero = PF.data.hero || (PF.data.hero = []);
+  const inHero = p => hero.some(h => h.f === p.f);
+  $('#pfw').innerHTML = `
+    <div class="toolbar">
+      <button class="btn ghost sm" id="pab">${ic('back')}${esc(cat.title)}</button>
+      <div class="summary"><b>${esc(al.title)}</b> · התמונה הראשונה היא הכריכה</div>
+      <button class="btn ghost sm" id="par">${ic('edit')}שינוי שם</button>
+      <button class="btn ghost sm" id="pax">${ic('trash')}מחיקת האלבום</button>
+      <button class="btn pri sm" id="paa">${ic('plus')}הוספת תמונות</button>
+    </div>
+    <div class="pfgrid">${al.photos.map((p, i) => `
+      <div class="pfph${i === 0 ? ' cover' : ''}">
+        <img src="${esc(pfImg(p.t))}" loading="lazy" alt="">
+        ${i === 0 ? '<span class="pfcov">כריכה</span>' : ''}
+        <div class="pfpa">
+          ${i ? `<button class="btn ghost sm" data-pc="${i}" title="לקבוע ככריכה">כריכה</button>` : ''}
+          <button class="btn ghost sm${inHero(p) ? ' on' : ''}" data-ph="${i}" title="מסך הפתיחה">★</button>
+          <button class="btn ghost sm" data-pl="${i}" ${i ? '' : 'disabled'} title="קודם">→</button>
+          <button class="btn ghost sm" data-pr="${i}" ${i < al.photos.length - 1 ? '' : 'disabled'} title="אחר כך">←</button>
+          <button class="btn ghost sm" data-px="${i}" title="מחיקה">${ic('trash')}</button>
+        </div>
+      </div>`).join('')}</div>`;
+  const W = $('#pfw');
+  const guard = fn => async e => { if (pfBusy) return toast('רגע, שומר…'); await fn(e.currentTarget.dataset); };
+  const redraw = () => drawPfAlbum(cs, as);
+  const move = (i, j) => { const [x] = al.photos.splice(i, 1); al.photos.splice(j, 0, x); };
+  $('#pab').onclick = () => { location.hash = 'portfolio'; };
+  $$('[data-pc]', W).forEach(b => b.onclick = guard(async ds => { move(+ds.pc, 0); redraw(); await pfSave('כריכה חדשה: ' + al.title); }));
+  $$('[data-pl]', W).forEach(b => b.onclick = guard(async ds => { move(+ds.pl, +ds.pl - 1); redraw(); await pfSave('סידור תמונות: ' + al.title); }));
+  $$('[data-pr]', W).forEach(b => b.onclick = guard(async ds => { move(+ds.pr, +ds.pr + 1); redraw(); await pfSave('סידור תמונות: ' + al.title); }));
+  $$('[data-ph]', W).forEach(b => b.onclick = guard(async ds => {
+    const p = al.photos[+ds.ph], k = hero.findIndex(h => h.f === p.f);
+    if (k >= 0) hero.splice(k, 1); else hero.push({ f: p.f, t: p.t, w: p.w, h: p.h, cat: cat.slug, album: al.slug });
+    redraw(); await pfSave(k >= 0 ? 'הסרה ממסך הפתיחה' : 'הוספה למסך הפתיחה');
+  }));
+  $$('[data-px]', W).forEach(b => b.onclick = guard(async ds => {
+    if (al.photos.length <= 1) return toast('זו התמונה האחרונה באלבום. אפשר למחוק את כל האלבום', true);
+    const [p] = al.photos.splice(+ds.px, 1);
+    PF.data.hero = hero.filter(h => h.f !== p.f);
+    redraw(); await pfSave('מחיקת תמונה: ' + al.title, [], [p.f, p.t]);
+  }));
+  $('#par').onclick = () => {
+    modal('שינוי שם האלבום', `<div class="mbody"><input class="inp" id="parn" value="${esc(al.title)}"></div>`, `<button class="btn light" data-close>ביטול</button><button class="btn pri" id="parok">שמירה</button>`);
+    $('#parok').onclick = async () => { const v = $('#parn').value.trim(); if (!v) return; al.title = v; closeModal(); redraw(); await pfSave('שינוי שם: ' + v); };
+  };
+  $('#pax').onclick = guard(async () => {
+    if (!(await confirmBox('מחיקת אלבום', `<p class="note">למחוק את "${esc(al.title)}" מהאתר?</p>`, 'מחיקה', true))) return redraw();
+    const del = []; al.photos.forEach(p => del.push(p.f, p.t));
+    cat.albums = cat.albums.filter(a => a !== al);
+    PF.data.hero = hero.filter(h => !(h.cat === cat.slug && h.album === al.slug));
+    location.hash = 'portfolio';
+    await pfSave('מחיקת אלבום: ' + al.title, [], del);
+  });
+  $('#paa').onclick = guard(async () => {
+    const files = await pickFiles(false);
+    if (!files.length) return;
+    if (await pfUploadPhotos(cat, al, files, false)) redraw(); else renderPortfolio();
+  });
+}
+
 /* ───── דף ההעלאות: כל ההעלאות מכל המכשירים, מתעדכן כל כמה שניות ───── */
 let UPT = null;
 function route() {
   clearTimeout(UPT); UPT = null;
-  if (location.hash === '#uploads') renderUploads(); else renderDash();
+  if (location.hash === '#uploads') renderUploads();
+  else if (location.hash.startsWith('#portfolio')) renderPortfolio();
+  else renderDash();
 }
 window.addEventListener('hashchange', () => { if (DATA) route(); });
 
@@ -775,6 +1031,7 @@ function renderDash() {
     <header class="top"><div class="top-in">
       <div class="brand">${esc(s.studioName || 'הגלריות שלי')}<small>ניהול</small></div>
       <a class="btn ghost" href="${esc(DATA.rootUrl)}" target="_blank" rel="noopener">${ic('folder')}<span class="lbl">התיקייה בדרייב</span></a>
+      <button class="btn ghost" id="bpf">${ic('image')}<span class="lbl">תיק עבודות</span></button>
       <button class="btn ghost" id="bupl">${ic('upload')}<span class="lbl">העלאות</span></button>
       <button class="btn ghost" id="brev">${ic('star')}<span class="lbl">המלצות</span></button>
       <button class="btn ghost" id="bset">${ic('gear')}<span class="lbl">הגדרות</span></button>
@@ -795,6 +1052,7 @@ function renderDash() {
   $('#bset').onclick = openSettings;
   $('#brev').onclick = openReviews;
   $('#bupl').onclick = () => { location.hash = 'uploads'; };
+  $('#bpf').onclick = () => { location.hash = 'portfolio'; };
   $('#bout').onclick = () => { T = ''; ss.del('adm'); showLogin(); };
   const q = $('#q'); if (q) q.oninput = () => { FILTER = q.value; renderCards(); };
   renderCards();
@@ -1209,6 +1467,10 @@ function openSettings() {
       <p class="finfo" style="margin-top:0">תוכנה קטנה שרצה ברקע במק וממשיכה להעלות גם כשסוגרים את הדפדפן, אחרי שינה ואחרי נפילת אינטרנט. ${LOCAL ? `<span class="macok">✓ פועל במחשב הזה (${esc(LOCAL.device)}, גרסה ${esc(LOCAL.version)})</span>` : '<b>לא מותקן במחשב הזה</b>'}</p>
       <div class="pickrow"><button type="button" class="btn ghost sm" id="st-mac">${ic('download')}${LOCAL ? 'התקנה מחדש' : 'הורדת קובץ התקנה למק'}</button></div>
       <div id="st-devs" class="finfo"></div>
+    </div>
+    <div class="fsec"><h4>תיק עבודות</h4>
+      <p class="finfo" style="margin-top:0">עריכת האתר ${esc((s.pfSite || '').replace(/^https:\/\//, ''))} מתוך הלשונית "תיק עבודות". ${s.pfOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
+      <div class="frow one"><div class="fl"><label>מפתח GitHub של תיק העבודות (ארגון yehudasitbon)</label><input class="inp ltr" type="password" data-s="pfToken" placeholder="${s.pfOn ? 'השאירו ריק כדי לא לשנות' : 'github_pat_...'}" autocomplete="off"></div></div>
     </div>
     <div class="fsec"><h4>תמונה בקישור בוואטסאפ (חיבור ל-GitHub)</h4>
       <p class="finfo" style="margin-top:0">כשהחיבור פעיל, לכל גלריה נוצר דף קטן ב-GitHub, וכשתשלחו קישור בוואטסאפ תופיע תמונת השער עם שם הגלריה. ${s.ghOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
