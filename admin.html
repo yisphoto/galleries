@@ -172,7 +172,7 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .upl-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
 .upl-h b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .upl-bar{height:8px;border-radius:4px;background:#eee;overflow:hidden}
-.upl-bar i{display:block;height:100%;background:var(--accent,#1a1a1a);transition:width .6s}
+.upl-bar i{display:block;margin-left:auto;margin-right:0;height:100%;background:var(--accent,#1a1a1a);transition:width .6s}
 .upl-t{margin-top:8px;font-variant-numeric:tabular-nums}
 .upl-s{margin-top:4px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stor{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -182,6 +182,23 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .stor label:has(input:checked){border-color:var(--accent,#1a1a1a);background:#fafafa}
 .pickrow{display:flex;gap:8px;flex-wrap:wrap}
 .gdel{font-size:12.5px;color:var(--muted);margin-top:4px}
+.udev{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--muted);margin-bottom:18px}
+.udev b{color:var(--ink,#1a1a1a)}
+.uh{font-size:15px;font-weight:600;margin:22px 0 10px}
+.uempty{color:var(--muted);font-size:14px}
+.ucard{background:#fff;border:1px solid var(--line,#e5e5e5);border-radius:14px;padding:14px 16px;margin-bottom:10px}
+.uc-h{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
+.uc-t{font-weight:600;font-size:15px}
+.uc-m{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);margin-top:3px}
+.uc-m svg{width:15px;height:15px}
+.uc-n{margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums}
+.uc-c{margin-top:4px;font-size:12.5px;color:var(--muted);line-height:1.6}
+.uc-a{display:flex;gap:8px;margin-top:10px}
+.ust{font-size:12px;padding:3px 10px;border-radius:999px;white-space:nowrap;background:#eee}
+.ust.up{background:#e3f1e6;color:#1d6b33}.ust.paused{background:#fbf3dc;color:#7a5a08}.ust.done{background:#eef0f3;color:#444}.ust.lost{background:#fbe7e5;color:#a12a1f}
+.steps{margin:0 0 12px;padding-inline-start:20px;line-height:1.9;font-size:14px}
+.steps code{background:#f2f2f2;padding:1px 6px;border-radius:5px}
+.macok{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#1d6b33;background:#e3f1e6;border-radius:999px;padding:3px 10px}
 #toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#171717;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.3s;z-index:80;max-width:90vw;text-align:center;line-height:1.5}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
@@ -199,6 +216,9 @@ const SITE = location.origin + location.pathname.replace(/[^/]*$/, '');
 let T = '', DATA = null, FILTER = '';
 
 const ICONS = {
+  upload:'<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  device:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  back:'<path d="M9 18l6-6-6-6"/>',
   eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
@@ -262,6 +282,117 @@ async function call(fn, ...a) {
 const fail = e => { if (String(e && e.message) !== 'auth') toast(String((e && e.message) || e), true); };
 
 
+
+/* ───── המעלה ברקע במק (uploader.js) – מדברים איתו דרך 127.0.0.1 ───── */
+const LOCAL_URL = 'http://127.0.0.1:47321';
+let LOCAL = null;
+async function local(path, body) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), body ? 600000 : 1500);
+  try {
+    const r = await fetch(LOCAL_URL + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal } : { signal: ctl.signal });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'שגיאה במעלה במק');
+    return j;
+  } finally { clearTimeout(tm); }
+}
+async function probeLocal() {
+  try { LOCAL = await local('/status'); } catch (e) { LOCAL = null; }
+  return LOCAL;
+}
+async function macPick() {
+  toast('נפתח חלון לבחירת תיקייה במק…');
+  const r = await local('/pick', {});
+  if (r.cancelled) return null;
+  if (!r.count) { toast('לא נמצאו תמונות JPG/PNG בתיקייה הזו', true); return null; }
+  return r;
+}
+const macSummary = r => `${esc(r.name)} · ${r.count} תמונות · ${fmtBytes(r.bytes)}${r.sections.length ? ` · ${r.sections.length} פרקים (${r.sections.map(esc).join(', ')})` : ''}`;
+async function macAdd(g, pick) {
+  await local('/add', { galleryId: g.id, title: g.title || g.slug, path: pick.path });
+  toast('ההעלאה עברה למק וממשיכה ברקע. אפשר לסגור את הדפדפן ✓');
+}
+
+/** קובץ התקנה אישי (עם טוקן המכשיר) – לחיצה כפולה במק מתקינה הכול */
+async function downloadInstaller() {
+  const name = (prompt('איך לקרוא למחשב הזה? (יופיע בדף ההעלאות)', 'המק') || '').trim();
+  if (!name) return;
+  const safe = name.replace(/["'`$\\\n\r]/g, '').slice(0, 40) || 'Mac';
+  let r;
+  try { r = await call('adminPairDevice', safe); } catch (e) { return fail(e); }
+  const cfg = JSON.stringify({ api: CFG.API_URL, token: r.token, device: safe });
+  const sh = `#!/bin/bash
+# התקנת המעלה ברקע לגלריות – ${safe}
+LABEL="com.yisphoto.uploader"
+DIR="$HOME/Library/Application Support/YisUploader"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+clear
+echo "מתקין את המעלה ברקע…"
+NODE="$(command -v node 2>/dev/null)"
+for p in /opt/homebrew/bin/node /usr/local/bin/node; do [ -z "$NODE" ] && [ -x "$p" ] && NODE="$p"; done
+if [ -z "$NODE" ]; then
+  echo ""
+  echo "צריך קודם להתקין את Node.js (חינם)."
+  echo "נפתח עכשיו האתר: מורידים את הגרסה LTS, מתקינים, ואז לוחצים שוב פעמיים על הקובץ הזה."
+  open "https://nodejs.org/"
+  read -n 1 -s -r -p "לחצו על מקש כלשהו כדי לסגור"
+  exit 1
+fi
+mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
+if ! curl -fsSL "${location.origin}${location.pathname.replace(/[^/]*$/, '')}uploader.js?$(date +%s)" -o "$DIR/uploader.js"; then
+  echo "לא הצלחתי להוריד את המעלה. בדקו חיבור לאינטרנט ונסו שוב."; read -n 1 -s -r; exit 1
+fi
+umask 077
+cat > "$DIR/config.json" <<'CFGEOF'
+${cfg}
+CFGEOF
+chmod 600 "$DIR/config.json"
+cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$NODE</string><string>$DIR/uploader.js</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$DIR/stdout.log</string>
+  <key>StandardErrorPath</key><string>$DIR/stderr.log</string>
+</dict></plist>
+PLISTEOF
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
+launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+sleep 3
+if curl -s "http://127.0.0.1:47321/status" | grep -q '"ok":true'; then
+  echo ""
+  echo "✓ המעלה ברקע מותקן ופועל."
+  echo ""
+  echo "שלב אחרון: כדי שהמעלה יוכל לקרוא תמונות מכל תיקייה ומדיסקים חיצוניים,"
+  echo "נפתחות עכשיו ההגדרות של 'גישה מלאה לדיסק'. לוחצים +, מקישים Cmd+Shift+G,"
+  echo "מדביקים את הנתיב שמופיע כאן ולוחצים Open:"
+  echo ""
+  echo "   $NODE"
+  echo ""
+  open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+else
+  echo "משהו לא עבד. שלחו צילום של החלון הזה."
+fi
+read -n 1 -s -r -p "לחצו על מקש כלשהו כדי לסגור"
+`;
+  const blob = new Blob([sh], { type: 'text/x-shellscript' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'התקנת-מעלה.command';
+  document.body.appendChild(a); a.click(); a.remove();
+  modal('התקנת המעלה במק', `<div class="mbody">
+    <ol class="steps">
+      <li>הקובץ <b>התקנת-מעלה.command</b> ירד לתיקיית ההורדות.</li>
+      <li>פותחים את <b>Terminal</b> (Cmd+רווח, כותבים Terminal), מקלידים <code class="ltr">bash </code> עם רווח, גוררים את הקובץ לחלון ולוחצים Enter.</li>
+      <li>אם מבקשים להתקין Node.js – מתקינים ומריצים שוב.</li>
+      <li>בסוף ההתקנה נפתחות ההגדרות של "גישה מלאה לדיסק" – מוסיפים שם את node לפי ההוראות בחלון.</li>
+    </ol>
+    <p class="note">הקובץ מכיל מפתח אישי למחשב הזה. לא לשלוח אותו לאף אחד. אפשר לבטל אותו בכל רגע מההגדרות.</p></div>`,
+    `<button class="btn pri" data-close>הבנתי</button>`);
+}
+
 /* ───── העלאה ל-Cloudflare R2 ───── */
 const R2RX = /^r-([a-z0-9]+)-([a-z0-9]+)$/;
 const IMG_OK = /\.(jpe?g|png|webp)$/i;
@@ -319,6 +450,39 @@ async function prepImage(file) {
 }
 
 let UP = null; // העלאה פעילה
+function guessDevice() {
+  const u = navigator.userAgent;
+  const os = /Android/i.test(u) ? 'Android' : /iPhone|iPad/i.test(u) ? 'iPhone' : /Mac/i.test(u) ? 'Mac' : /Windows/i.test(u) ? 'Windows' : 'מחשב';
+  const br = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : '';
+  return os + (br ? ' · ' + br : '');
+}
+const deviceName = () => ss.get('devname') || guessDevice();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// דיווח מצב לשרת, כדי שאפשר יהיה לראות ולשלוט מכל מכשיר
+async function upReport(first) {
+  if (!UP) return;
+  const live = Object.values(UP.inflight).reduce((a, b) => a + b, 0), sent = UP.bytes + live, secs = (Date.now() - UP.t0 - UP.pausedMs) / 1000;
+  const state = UP.final || (UP.paused ? 'paused' : 'uploading');
+  try {
+    const r = await call('adminUpReport', { uid: UP.uid, device: deviceName(), galleryId: UP.g.id, title: UP.g.title || UP.g.slug, done: UP.done, n: UP.n,
+      bytes: sent, total: UP.total, speed: secs > 2 && !UP.paused ? Math.round(sent / secs) : 0, failed: UP.failed.length, cur: UP.cur, state, started: UP.started, first: !!first });
+    if (r && r.cmd && UP && !UP.final) {
+      if (r.cmd === 'pause') upPause(true); else if (r.cmd === 'resume') upPause(false); else if (r.cmd === 'stop') upStop();
+    }
+  } catch (e) {}
+}
+function upPause(on) {
+  if (!UP || UP.stopped) return;
+  if (on && !UP.paused) { UP.paused = Date.now(); }
+  else if (!on && UP.paused) { UP.pausedMs += Date.now() - UP.paused; UP.paused = 0; }
+  drawUpl(); upReport();
+}
+function upStop() {
+  if (!UP) return;
+  UP.stopped = true; UP.paused = 0;
+  UP.xhrs.forEach(x => { try { x.abort(); } catch (e) {} });
+  drawUpl();
+}
 function putFile(url, body, type, onProg) {
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
@@ -362,13 +526,14 @@ async function uploadToR2(g, files) {
   if (!todo.length) { toast('כל התמונות כבר הועלו לגלריה הזו'); return true; }
 
   const total = todo.reduce((a, f) => a + f.size, 0);
-  UP = { g, stopped: false, xhrs: new Set(), done: 0, n: todo.length, bytes: 0, total, t0: Date.now(), cur: '', failed: [], inflight: {} };
+  UP = { g, stopped: false, paused: 0, pausedMs: 0, final: '', uid: rid(10), started: new Date().toISOString(), xhrs: new Set(), done: 0, n: todo.length, bytes: 0, total, t0: Date.now(), cur: '', failed: [], inflight: {} };
   let wake = null;
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   const guard = e => { e.preventDefault(); e.returnValue = ''; };
   window.addEventListener('beforeunload', guard);
   drawUpl();
-  const tick = setInterval(drawUpl, 1000);
+  upReport(true);
+  const tick = setInterval(drawUpl, 1000), rtick = setInterval(() => upReport(), 4000);
 
   // מוסיפים תמונה ל-manifest ושומרים כל כמה תמונות, כך שגם אם ההעלאה נעצרה, מה שעלה כבר מופיע בגלריה
   const secOf = title => { let s = man.sections.find(x => (x.title || '') === title); if (!s) { s = { title, items: [] }; man.sections.push(s); } return s; };
@@ -404,6 +569,8 @@ async function uploadToR2(g, files) {
   let next = 0;
   const worker = async () => {
     while (!UP.stopped && next < queue.length) {
+      while (UP.paused && !UP.stopped) await sleep(500);
+      if (UP.stopped || next >= queue.length) break; // אחרי השהיה ייתכן שעובד אחר כבר לקח את האחרונה
       const idx = next++, q = queue[idx], f = q.f;
       UP.cur = f.name;
       try {
@@ -426,8 +593,10 @@ async function uploadToR2(g, files) {
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  clearInterval(tick);
+  clearInterval(tick); clearInterval(rtick);
   if (manDirty || UP.done) await saveManifest();
+  UP.final = UP.stopped ? 'stopped' : UP.failed.length && !UP.done ? 'error' : 'done'; UP.cur = '';
+  await upReport();
   let doneRes = null;
   try { doneRes = await call('adminR2Done', g.id); } catch (e) { fail(e); }
   const res = { done: UP.done, n: UP.n, failed: UP.failed, stopped: UP.stopped, skippedDup, count: doneRes ? doneRes.count : 0, warn: doneRes && doneRes.warn };
@@ -450,15 +619,16 @@ function drawUpl() {
   if (!UP) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'upl'; document.body.appendChild(el); }
   const live = Object.values(UP.inflight).reduce((a, b) => a + b, 0);
-  const sent = UP.bytes + live, secs = (Date.now() - UP.t0) / 1000;
-  const speed = secs > 2 ? sent / secs : 0;
+  const sent = UP.bytes + live, secs = (Date.now() - UP.t0 - UP.pausedMs - (UP.paused ? Date.now() - UP.paused : 0)) / 1000;
+  const speed = secs > 2 && !UP.paused ? sent / secs : 0;
   const left = speed ? (UP.total - sent) / speed : 0;
-  const eta = !speed ? 'מחשב…' : left < 60 ? 'פחות מדקה' : left < 3600 ? `כ-${Math.ceil(left / 60)} דק׳` : `כ-${(left / 3600).toFixed(1)} שעות`;
-  el.innerHTML = `<div class="upl-h"><b>מעלה ל-Cloudflare · ${esc(UP.g.title || UP.g.slug)}</b><button class="btn ghost sm" id="upl-stop">${UP.stopped ? 'עוצר…' : 'עצירה'}</button></div>
+  const eta = UP.paused ? 'מושהה' : !speed ? 'מחשב…' : left < 60 ? 'פחות מדקה' : left < 3600 ? `כ-${Math.ceil(left / 60)} דק׳` : `כ-${(left / 3600).toFixed(1)} שעות`;
+  el.innerHTML = `<div class="upl-h"><b>${UP.paused ? 'מושהה' : 'מעלה'} · ${esc(UP.g.title || UP.g.slug)}</b><span class="inline"><button class="btn ghost sm" id="upl-pause">${UP.paused ? 'המשך' : 'השהיה'}</button><button class="btn ghost sm" id="upl-stop">${UP.stopped ? 'עוצר…' : 'עצירה'}</button></span></div>
     <div class="upl-bar"><i style="width:${UP.total ? Math.min(100, sent / UP.total * 100) : 0}%"></i></div>
     <div class="upl-t">${UP.done} מתוך ${UP.n} · ${fmtBytes(sent)} מתוך ${fmtBytes(UP.total)}${speed ? ` · ${(speed / 1e6).toFixed(1)} MB/s` : ''} · ${eta}</div>
     <div class="upl-s">${esc(UP.cur)} · אל תסגרו את הלשונית הזו עד הסוף</div>`;
-  $('#upl-stop').onclick = () => { if (!UP) return; UP.stopped = true; UP.xhrs.forEach(x => { try { x.abort(); } catch (e) {} }); drawUpl(); };
+  $('#upl-stop').onclick = upStop;
+  $('#upl-pause').onclick = () => upPause(!UP.paused);
 }
 
 /* ───── modal ───── */
@@ -505,8 +675,86 @@ function showLogin(msg) {
 /* ───── dashboard ───── */
 async function loadAll(silent) {
   if (!silent) $('#app').innerHTML = '<div class="spinner"></div>';
-  try { DATA = await call('adminGetData', SITE); renderDash(); }
+  try { DATA = await call('adminGetData', SITE); await Promise.race([probeLocal(), sleep(1600)]); route(); }
   catch (e) { if (String(e.message) !== 'auth') $('#app').innerHTML = `<div class="login"><div class="lcard"><div class="lt">שגיאה</div><p>${esc(e.message)}</p><button class="btn pri" onclick="loadAll()">נסו שוב</button></div></div>`; }
+}
+
+
+/* ───── דף ההעלאות: כל ההעלאות מכל המכשירים, מתעדכן כל כמה שניות ───── */
+let UPT = null;
+function route() {
+  clearTimeout(UPT); UPT = null;
+  if (location.hash === '#uploads') renderUploads(); else renderDash();
+}
+window.addEventListener('hashchange', () => { if (DATA) route(); });
+
+function renderUploads() {
+  const s = DATA.settings;
+  $('#app').innerHTML = `
+    <header class="top"><div class="top-in">
+      <button class="btn ghost" id="ubk">${ic('back')}<span class="lbl">לגלריות</span></button>
+      <div class="brand">העלאות<small>מכל המכשירים</small></div>
+    </div></header>
+    <div class="wrap">
+      <div class="udev">המכשיר הזה: <b id="udn">${esc(deviceName())}</b> <button class="btn ghost sm" id="udr">שינוי שם</button>
+        ${LOCAL ? `<span class="macok">✓ המעלה ברקע פועל במחשב הזה (${esc(LOCAL.device)})</span>` : ''}</div>
+      <div id="ulist"><div class="spinner"></div></div>
+    </div>`;
+  $('#ubk').onclick = () => { location.hash = ''; };
+  $('#udr').onclick = () => {
+    const n = prompt('איך לקרוא למכשיר הזה? (למשל: המק בבית)', deviceName());
+    if (n && n.trim()) { ss.set('devname', n.trim().slice(0, 40)); $('#udn').textContent = deviceName(); }
+  };
+  pollUploads();
+}
+
+async function pollUploads() {
+  if (location.hash !== '#uploads') return;
+  let r = null;
+  try { r = await call('adminUpList'); } catch (e) { if (String(e.message) === 'auth') return; }
+  if (location.hash !== '#uploads' || !$('#ulist')) return;
+  if (r) drawUploads(r);
+  clearTimeout(UPT);
+  UPT = setTimeout(pollUploads, document.hidden ? 15000 : 4000);
+}
+
+function drawUploads(r) {
+  const now = new Date(r.now).getTime();
+  const list = r.uploads || [];
+  const live = u => (u.state === 'uploading' || u.state === 'paused') && now - new Date(u.at).getTime() < 30000;
+  const lost = u => (u.state === 'uploading' || u.state === 'paused') && !live(u);
+  const card = u => {
+    const pct = u.total ? Math.min(100, u.bytes / u.total * 100) : 0;
+    const st = live(u) ? (u.state === 'paused' ? ['מושהה', 'paused'] : ['מעלה עכשיו', 'up'])
+      : lost(u) ? ['נעצרה (המכשיר לא מגיב)', 'lost'] : u.state === 'done' ? ['הסתיימה', 'done'] : u.state === 'stopped' ? ['נעצרה', 'lost'] : ['שגיאה', 'lost'];
+    const left = u.speed && u.total > u.bytes ? (u.total - u.bytes) / u.speed : 0;
+    const eta = !left ? '' : left < 60 ? 'פחות מדקה' : left < 3600 ? `כ-${Math.ceil(left / 60)} דק׳` : `כ-${(left / 3600).toFixed(1)} שעות`;
+    const mine = UP && UP.uid === u.uid;
+    return `<div class="ucard">
+      <div class="uc-h"><div><div class="uc-t">${esc(u.title || 'גלריה')}</div>
+        <div class="uc-m">${ic('device')}${esc(u.device || 'מכשיר')}${mine ? ' (המכשיר הזה)' : ''} · ${esc(fmtTime(u.started || u.at))}</div></div>
+        <span class="ust ${st[1]}">${st[0]}</span></div>
+      <div class="upl-bar"><i style="width:${pct}%"></i></div>
+      <div class="uc-n">${u.done} מתוך ${u.n} תמונות · ${fmtBytes(u.bytes)} מתוך ${fmtBytes(u.total)}${live(u) && u.speed ? ` · ${(u.speed / 1e6).toFixed(1)} MB/s · ${eta}` : ''}${u.failed ? ` · ${u.failed} נכשלו` : ''}</div>
+      ${live(u) && u.cur ? `<div class="uc-c">${esc(u.cur)}</div>` : ''}
+      ${live(u) ? `<div class="uc-a">${u.state === 'paused' ? `<button class="btn ghost sm" data-c="resume" data-u="${esc(u.uid)}">המשך</button>` : `<button class="btn ghost sm" data-c="pause" data-u="${esc(u.uid)}">השהיה</button>`}
+        <button class="btn ghost sm" data-c="stop" data-u="${esc(u.uid)}">עצירה</button></div>` : ''}
+      ${lost(u) ? `<div class="uc-c">אם הלשונית נסגרה, אפשר להמשיך: בגלריה ← ... ← הוספת תמונות, ובוחרים שוב את אותה תיקייה. מה שכבר עלה ידולג.</div>` : ''}
+    </div>`;
+  };
+  const act = list.filter(u => live(u)), rest = list.filter(u => !live(u));
+  $('#ulist').innerHTML = `
+    <h3 class="uh">פעילות עכשיו</h3>
+    ${act.length ? act.map(card).join('') : '<p class="uempty">אין העלאות פעילות כרגע</p>'}
+    <h3 class="uh">היסטוריה (60 יום אחרונים)</h3>
+    ${rest.length ? rest.map(card).join('') : '<p class="uempty">עוד אין העלאות</p>'}`;
+  $$('[data-c]', $('#ulist')).forEach(b => b.onclick = async () => {
+    const uid = b.dataset.u, c = b.dataset.c;
+    b.disabled = true;
+    if (UP && UP.uid === uid) { c === 'stop' ? upStop() : upPause(c === 'pause'); setTimeout(pollUploads, 300); return; }
+    try { await call('adminUpCmd', uid, c); toast(c === 'stop' ? 'נשלחה בקשת עצירה' : c === 'pause' ? 'נשלחה בקשת השהיה' : 'נשלחה בקשת המשך'); } catch (e) { fail(e); }
+    setTimeout(pollUploads, 4500);
+  });
 }
 
 const STATE = { ok:['פעילה','ok'], expired:['פג תוקף','expired'], unavailable:['בארכיון','unavailable'] };
@@ -518,6 +766,7 @@ function renderDash() {
     <header class="top"><div class="top-in">
       <div class="brand">${esc(s.studioName || 'הגלריות שלי')}<small>ניהול</small></div>
       <a class="btn ghost" href="${esc(DATA.rootUrl)}" target="_blank" rel="noopener">${ic('folder')}<span class="lbl">התיקייה בדרייב</span></a>
+      <button class="btn ghost" id="bupl">${ic('upload')}<span class="lbl">העלאות</span></button>
       <button class="btn ghost" id="brev">${ic('star')}<span class="lbl">המלצות</span></button>
       <button class="btn ghost" id="bset">${ic('gear')}<span class="lbl">הגדרות</span></button>
       <button class="btn ghost" id="bout" title="יציאה">${ic('logout')}</button>
@@ -536,6 +785,7 @@ function renderDash() {
   $('#bnew').onclick = () => openEditor();
   $('#bset').onclick = openSettings;
   $('#brev').onclick = openReviews;
+  $('#bupl').onclick = () => { location.hash = 'uploads'; };
   $('#bout').onclick = () => { T = ''; ss.del('adm'); showLogin(); };
   const q = $('#q'); if (q) q.oninput = () => { FILTER = q.value; renderCards(); };
   renderCards();
@@ -588,7 +838,11 @@ function openMore(g) {
     const k = b.dataset.m;
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
-    if (k === 'add') { closeModal(); const files = await pickFiles(true); if (files.length) uploadToR2(g, files); return; }
+    if (k === 'add') {
+      closeModal();
+      if (await probeLocal()) { try { const r = await macPick(); if (r) await macAdd(g, r); } catch (e) { fail(e); } return; }
+      const files = await pickFiles(true); if (files.length) uploadToR2(g, files); return;
+    }
     if (k === 'refresh') { closeModal(); toast('מרענן…'); try { const r = await call('adminRefresh', g.id); toast(`הרשימה עודכנה: ${r.count} קבצים`); } catch (e) { fail(e); } }
     if (k === 'archive') { closeModal(); try { await call('adminSetStatus', g.id, archived ? 'active' : 'archived'); toast(archived ? 'הגלריה פעילה שוב' : 'הגלריה הועברה לארכיון'); loadAll(true); } catch (e) { fail(e); } }
     if (k === 'del') {
@@ -618,7 +872,8 @@ function openEditor(g) {
       <label><input type="radio" name="stor" value="drive" ${ED.storage === 'drive' ? 'checked' : ''}><b>תיקייה בדרייב</b><small>כמו קודם, בלי מחיקה אוטומטית</small></label>
     </div></div>` : ''}
     <div class="fsec" id="sec-r2"><h4>תמונות</h4>
-      <div class="pickrow"><button type="button" class="btn ghost" id="r2-dir">${ic('folder')}${isNew ? 'בחירת תיקייה' : 'הוספת תיקייה'}</button><button type="button" class="btn ghost" id="r2-files">${ic('plus')}${isNew ? 'בחירת קבצים' : 'הוספת קבצים'}</button></div>
+      ${LOCAL ? `<div class="pickrow" style="margin-bottom:8px"><button type="button" class="btn pri" id="r2-mac">${ic('folder')}${isNew ? 'בחירת תיקייה מהמק' : 'הוספת תיקייה מהמק'}</button><span class="macok">✓ מעלה ברקע</span></div>` : ''}
+      <div class="pickrow"><button type="button" class="btn ghost" id="r2-dir">${ic('folder')}${isNew ? 'בחירת תיקייה' : 'הוספת תיקייה'}${LOCAL ? ' (מהדפדפן)' : ''}</button><button type="button" class="btn ghost" id="r2-files">${ic('plus')}${isNew ? 'בחירת קבצים' : 'הוספת קבצים'}</button></div>
       <div class="finfo" id="r2-sum">${isNew ? 'תת-תיקיות בתוך התיקייה יהפכו לפרקים בגלריה. ההעלאה מתחילה אחרי שלוחצים על "יצירת הגלריה".' : `${ED.count || 0} תמונות בגלריה. אפשר להוסיף עוד – תמונות שכבר עלו ידולגו.`}</div>
     </div>
     <div class="fsec" id="sec-drive"><h4>תיקייה בדרייב</h4>
@@ -692,7 +947,16 @@ function openEditor(g) {
     ED._files = (ED._files || []).concat(files);
     $('#r2-sum').innerHTML = esc(filesSummary(groupFiles(ED._files))) + (isNew ? '' : '<br>ההעלאה תתחיל אחרי שלוחצים "שמירה".');
   };
-  $('#r2-dir').onclick = () => pick(true);
+  $('#r2-dir').onclick = () => { ED._mac = null; pick(true); };
+  if ($('#r2-mac')) $('#r2-mac').onclick = async () => {
+    try {
+      const r = await macPick();
+      if (!r) return;
+      ED._mac = r; ED._files = null;
+      $('#r2-sum').innerHTML = macSummary(r) + '<br>ההעלאה תרוץ ברקע במק – אפשר לסגור את הדפדפן באמצע.';
+      const ti = $('[data-k=title]', m); if (ti && !ti.value) { ti.value = r.name; ti.dispatchEvent(new Event('input')); }
+    } catch (e) { fail(e); }
+  };
   $('#r2-files').onclick = () => pick(false);
 
   const sel = $('#e-folder');
@@ -739,7 +1003,7 @@ function openEditor(g) {
     const data = { id: ED.id, folderId: ED.folderId, coverId: ED.coverId, coverPos: ED.coverPos, storage: ED.storage };
     $$('[data-k]', m).forEach(i => { data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
     if (!isR2() && !data.folderId) return toast('בחרו תיקייה לגלריה', true);
-    if (isR2() && isNew && !(ED._files && groupFiles(ED._files).ok.length)) return toast('בחרו תיקייה או קבצים להעלאה', true);
+    if (isR2() && isNew && !ED._mac && !(ED._files && groupFiles(ED._files).ok.length)) return toast('בחרו תיקייה או קבצים להעלאה', true);
     if (!data.title.trim()) { titleI.focus(); return toast('תנו שם לגלריה', true); }
     const b = $('#e-save'); b.disabled = true; b.textContent = 'שומר…';
     try {
@@ -748,7 +1012,9 @@ function openEditor(g) {
       await loadAll(true);
       const g = DATA.galleries.find(x => x.id === r.id);
       if (r.warn && !isR2()) toast(r.warn, true);
-      if (isR2() && ED._files && g) {
+      if (isR2() && ED._mac && g) {
+        try { await macAdd(g, ED._mac); if (isNew) showShare(g); } catch (e) { fail(e); }
+      } else if (isR2() && ED._files && g) {
         const files = ED._files;
         if (!isNew) toast('נשמר. ההעלאה מתחילה');
         uploadToR2(g, files).then(res => {
@@ -928,6 +1194,11 @@ function openSettings() {
         <div class="fl"><label>Secret Access Key</label><input class="inp ltr" type="password" data-s="r2Secret" placeholder="${s.r2KeySet ? 'השאירו ריק כדי לא לשנות' : ''}" autocomplete="off"></div></div>
       <div class="frow one"><div class="fl"><label>Public URL</label><input class="inp ltr" data-s="r2Public" value="${esc(s.r2Public || '')}" placeholder="https://pub-....r2.dev"></div></div>
     </div>
+    <div class="fsec"><h4>העלאה ברקע מהמק</h4>
+      <p class="finfo" style="margin-top:0">תוכנה קטנה שרצה ברקע במק וממשיכה להעלות גם כשסוגרים את הדפדפן, אחרי שינה ואחרי נפילת אינטרנט. ${LOCAL ? `<span class="macok">✓ פועל במחשב הזה (${esc(LOCAL.device)}, גרסה ${esc(LOCAL.version)})</span>` : '<b>לא מותקן במחשב הזה</b>'}</p>
+      <div class="pickrow"><button type="button" class="btn ghost sm" id="st-mac">${ic('download')}${LOCAL ? 'התקנה מחדש' : 'הורדת קובץ התקנה למק'}</button></div>
+      <div id="st-devs" class="finfo"></div>
+    </div>
     <div class="fsec"><h4>תמונה בקישור בוואטסאפ (חיבור ל-GitHub)</h4>
       <p class="finfo" style="margin-top:0">כשהחיבור פעיל, לכל גלריה נוצר דף קטן ב-GitHub, וכשתשלחו קישור בוואטסאפ תופיע תמונת השער עם שם הגלריה. ${s.ghOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
       <div class="frow"><div class="fl"><label>מפתח גישה של GitHub</label><input class="inp ltr" type="password" data-s="ghToken" placeholder="${s.ghOn ? 'השאירו ריק כדי לא לשנות' : 'github_pat_...'}" autocomplete="off"></div>
@@ -954,6 +1225,18 @@ function openSettings() {
     if (src) $('#st-lpi').src = src;
   };
   $('#st-logo').oninput = lp; lp();
+  $('#st-mac').onclick = downloadInstaller;
+  const drawDevs = () => call('adminDevices').then(r => {
+    const box = $('#st-devs'); if (!box) return;
+    box.innerHTML = (r.devices || []).length ? 'מחשבים מחוברים: ' + r.devices.map(d => `<span style="white-space:nowrap">${esc(d.name)}${d.seen ? ` (נראה ${esc(fmtTime(d.seen))})` : ''} <a href="#" data-rv="${esc(d.id)}">ביטול</a></span>`).join(' · ') : '';
+    $$('[data-rv]', box).forEach(a => a.onclick = async e => {
+      e.preventDefault();
+      if (!(await confirmBox('ביטול מחשב', '<p class="note">המעלה במחשב הזה יפסיק לעבוד עד שיותקן מחדש.</p>', 'ביטול', true))) return openSettings();
+      try { await call('adminRevokeDevice', a.dataset.rv); } catch (er) { fail(er); }
+      openSettings();
+    });
+  }).catch(() => {});
+  drawDevs();
   const pub = $('#st-pub');
   if (pub) pub.onclick = async () => {
     pub.disabled = true; pub.textContent = 'יוצר… (יכול לקחת כמה דקות)';
