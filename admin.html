@@ -12,7 +12,7 @@
 :root{--bg:#f4f3f0;--card:#fff;--ink:#171717;--muted:#7b7b7b;--line:#e7e5e1;--soft:#f7f6f4;--pri:#171717;--ok:#2e7d4f;--warn:#b7791f;--bad:#c0392b;--heart:#d9445a;
   --serif:'Frank Ruhl Libre',Georgia,serif;--sans:'Heebo',system-ui,-apple-system,'Segoe UI',Arial,sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;-webkit-font-smoothing:antialiased}
+html,body{max-width:100%;overflow-x:hidden;-webkit-text-size-adjust:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer}
 a{color:inherit;text-decoration:none}
@@ -50,7 +50,9 @@ select.inp{padding:0 10px}
 .top-in{max-width:1280px;margin:0 auto;height:66px;display:flex;align-items:center;gap:10px;padding:0 20px}
 .brand{flex:1;font-family:var(--serif);font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .brand small{font-family:var(--sans);font-size:13px;color:var(--muted);margin-inline-start:8px}
-@media(max-width:760px){.top .btn .lbl{display:none}.top .btn{padding:0 11px}}
+@media(max-width:1100px){.top .btn .lbl{display:none}.top .btn{padding:0 11px}.top #bnew .lbl{display:inline}.top #bnew{padding:0 14px}}
+@media(max-width:480px){.top #bnew .lbl{display:none}.top #bnew{padding:0 11px}}
+.top-in>*{flex-shrink:0}.top-in .brand{flex:1 1 auto;min-width:0;flex-shrink:1}
 .wrap{max-width:1280px;margin:0 auto;padding:24px 20px 80px}
 .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:22px}
 .toolbar .inp{max-width:320px}
@@ -76,9 +78,16 @@ select.inp{padding:0 10px}
 .stats svg{width:14px;height:14px}
 .selb{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:4px 10px;border-radius:999px;background:#eaf5ee;color:var(--ok);font-size:12px;font-weight:500;cursor:pointer}
 .selb svg{width:13px;height:13px}
-.gacts{display:flex;gap:6px;margin-top:auto;padding-top:6px}
-.gacts .btn{flex:1;padding:0 8px}
-.gacts .btn.more{flex:none;width:34px;padding:0}
+.gcard{container-type:inline-size}
+.gacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 36px;gap:6px;margin-top:auto;padding-top:6px}
+.gacts .btn{min-width:0;padding:0 8px;gap:5px;overflow:hidden}
+.gacts .btn .bt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gacts .btn svg{flex:none}
+.gacts .btn.more{width:36px;padding:0}
+/* כרטיס צר (אייפד/טלפון): רק אייקונים, כדי שכל הכפתורים ייכנסו */
+@container (max-width:360px){.gacts .btn .bt{display:none}.gacts .btn{padding:0}}
+/* גם בדפדפנים ישנים בלי container queries: במסכים בגודל אייפד – רק אייקונים */
+@media (max-width:1024px) and (min-width:600px){.gacts .btn .bt{display:none}.gacts .btn{padding:0}}
 .empty{text-align:center;padding:70px 20px;background:var(--card);border-radius:20px}
 .empty h2{font-family:var(--serif);font-weight:400;font-size:28px;margin-bottom:10px}
 .empty ol{text-align:right;display:inline-block;color:#555;line-height:2;margin:10px 0 24px;padding-inline-start:20px}
@@ -806,9 +815,9 @@ function renderCards() {
         <div class="stats"><span title="צפיות">${ic('eye')}${g.views}</span><span title="הורדות">${ic('download')}${g.downloads}</span><span title="תמונות שסומנו כמועדפות">${ic('heart')}${g.favorites}</span><span title="הערות">${ic('comment')}${g.comments}</span></div>
         ${g.submitted ? `<span class="selb" data-a="sel">${ic('check')}התקבלה בחירה${g.submitted > 1 ? ` (${g.submitted})` : ''}</span>` : ''}
         <div class="gacts">
-          <button class="btn ghost sm" data-a="copy">${ic('link')}קישור</button>
-          <button class="btn ghost sm" data-a="edit">${ic('edit')}עריכה</button>
-          <button class="btn ghost sm" data-a="sel">${ic('heart')}בחירות</button>
+          <button class="btn ghost sm" data-a="copy" title="קישור">${ic('link')}<span class="bt">קישור</span></button>
+          <button class="btn ghost sm" data-a="edit" title="עריכה">${ic('edit')}<span class="bt">עריכה</span></button>
+          <button class="btn ghost sm" data-a="sel" title="בחירות">${ic('heart')}<span class="bt">בחירות</span></button>
           <button class="btn ghost sm more" data-a="more" title="עוד">${ic('more')}</button>
         </div>
       </div></div>`;
