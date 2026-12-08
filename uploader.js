@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http');
@@ -140,10 +140,21 @@ function jobSummary(j) {
     created: j.created, error: j.error || '',
   };
 }
+async function filesFromList(list) {
+  const out = [];
+  for (const p of list) {
+    if (!IMG_RX.test(p)) continue;
+    const st = await fsp.stat(p).catch(() => null);
+    if (st && st.isFile()) out.push({ rel: path.basename(p), abs: p, name: path.basename(p), sec: '', size: st.size });
+  }
+  out.sort((a, b) => natCmp(a.name, b.name));
+  return out;
+}
 async function addJob(o) {
-  const folder = String(o.path || '');
-  if (!folder || !fs.existsSync(folder)) throw new Error('התיקייה לא נמצאה');
-  const files = await scanFolder(folder);
+  const list = Array.isArray(o.files) ? o.files.map(String) : null;
+  const folder = list ? path.dirname(list[0] || '') : String(o.path || '');
+  if (!list && (!folder || !fs.existsSync(folder))) throw new Error('התיקייה לא נמצאה');
+  const files = list ? await filesFromList(list) : await scanFolder(folder);
   if (!files.length) throw new Error('לא נמצאו תמונות JPG/PNG בתיקייה');
   const job = {
     id: rid(10), galleryId: String(o.galleryId || ''), title: String(o.title || path.basename(folder)), folder,
@@ -243,7 +254,7 @@ async function runJob(j) {
       const f = j.files.find(x => x.st === 'pending' && !x._busy);
       if (!f) return;
       f._busy = true; j._cur = f.name;
-      const full = path.join(j.folder, f.rel), tmpBase = path.join(TMP, j.id + '-' + f.fid);
+      const full = f.abs || path.join(j.folder, f.rel), tmpBase = path.join(TMP, j.id + '-' + f.fid);
       try {
         for (let a = 1; ; a++) {
           try {
@@ -323,6 +334,14 @@ function pickFolder() {
     a.chooseFolder({ withPrompt: 'בחרו את תיקיית התמונות להעלאה' }).toString();`;
   return run('osascript', ['-l', 'JavaScript', '-e', js]).then(s => s.trim(), e => { if (/-128/.test(e.message)) return ''; throw e; });
 }
+function pickFiles() {
+  if (process.env.YIS_PICK_FILES) return Promise.resolve(process.env.YIS_PICK_FILES.split('|')); // לבדיקות
+  if (!MAC) return Promise.reject(new Error('בחירת קבצים זמינה רק במק'));
+  const js = `const a = Application.currentApplication(); a.includeStandardAdditions = true; a.activate();
+    const r = a.chooseFile({ withPrompt: 'בחרו תמונות להעלאה', multipleSelectionsAllowed: true });
+    (Array.isArray(r) ? r : [r]).map(x => x.toString()).join('\\n');`;
+  return run('osascript', ['-l', 'JavaScript', '-e', js]).then(s => s.split('\n').map(x => x.trim()).filter(Boolean), e => { if (/-128/.test(e.message)) return []; throw e; });
+}
 function startServer() {
   const srv = http.createServer(async (req, res) => {
     const origin = req.headers.origin || '';
@@ -346,6 +365,12 @@ function startServer() {
         const files = await scanFolder(p);
         const secs = [...new Set(files.map(f => f.sec).filter(Boolean))];
         return send(200, { path: p, name: path.basename(p), count: files.length, bytes: files.reduce((a, f) => a + f.size, 0), sections: secs });
+      }
+      if (u === '/pick-files') {
+        const list = await pickFiles();
+        if (!list.length) return send(200, { cancelled: true });
+        const files = await filesFromList(list);
+        return send(200, { files: files.map(f => f.abs), name: files.length + ' קבצים', count: files.length, bytes: files.reduce((a, f) => a + f.size, 0), sections: [] });
       }
       if (u === '/add') return send(200, await addJob(b));
       if (u === '/cmd') return send(200, command(String(b.id || ''), String(b.cmd || '')));

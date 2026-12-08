@@ -299,16 +299,16 @@ async function probeLocal() {
   try { LOCAL = await local('/status'); } catch (e) { LOCAL = null; }
   return LOCAL;
 }
-async function macPick() {
-  toast('נפתח חלון לבחירת תיקייה במק…');
-  const r = await local('/pick', {});
+async function macPick(files) {
+  toast(files ? 'נפתח חלון לבחירת תמונות במק…' : 'נפתח חלון לבחירת תיקייה במק…');
+  const r = await local(files ? '/pick-files' : '/pick', {});
   if (r.cancelled) return null;
   if (!r.count) { toast('לא נמצאו תמונות JPG/PNG בתיקייה הזו', true); return null; }
   return r;
 }
 const macSummary = r => `${esc(r.name)} · ${r.count} תמונות · ${fmtBytes(r.bytes)}${r.sections.length ? ` · ${r.sections.length} פרקים (${r.sections.map(esc).join(', ')})` : ''}`;
 async function macAdd(g, pick) {
-  await local('/add', { galleryId: g.id, title: g.title || g.slug, path: pick.path });
+  await local('/add', pick.files ? { galleryId: g.id, title: g.title || g.slug, files: pick.files } : { galleryId: g.id, title: g.title || g.slug, path: pick.path });
   toast('ההעלאה עברה למק וממשיכה ברקע. אפשר לסגור את הדפדפן ✓');
 }
 
@@ -830,7 +830,7 @@ function openMore(g) {
   const m = modal(esc(g.title || g.slug), `<div class="menu">
     <button data-m="open">${ic('ext')}פתיחת הגלריה</button>
     <button data-m="msg">${ic('msg')}העתקת הודעה ללקוח (קישור + סיסמה)</button>
-    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('plus')}הוספת תמונות (תיקייה)</button>`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
+    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button><button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
     <button data-m="refresh">${ic('refresh')}רענון רשימת התמונות</button>
     <button data-m="archive">${ic('archive')}${archived ? 'החזרה מהארכיון' : 'העברה לארכיון (הגלריה תיסגר ללקוח)'}</button>
     <button data-m="del" class="red">${ic('trash')}מחיקת הגלריה</button></div>`);
@@ -838,10 +838,11 @@ function openMore(g) {
     const k = b.dataset.m;
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
-    if (k === 'add') {
+    if (k === 'add' || k === 'addf') {
       closeModal();
-      if (await probeLocal()) { try { const r = await macPick(); if (r) await macAdd(g, r); } catch (e) { fail(e); } return; }
-      const files = await pickFiles(true); if (files.length) uploadToR2(g, files); return;
+      const single = k === 'addf';
+      if (await probeLocal()) { try { const r = await macPick(single); if (r) await macAdd(g, r); } catch (e) { fail(e); } return; }
+      const files = await pickFiles(!single); if (files.length) uploadToR2(g, files); return;
     }
     if (k === 'refresh') { closeModal(); toast('מרענן…'); try { const r = await call('adminRefresh', g.id); toast(`הרשימה עודכנה: ${r.count} קבצים`); } catch (e) { fail(e); } }
     if (k === 'archive') { closeModal(); try { await call('adminSetStatus', g.id, archived ? 'active' : 'archived'); toast(archived ? 'הגלריה פעילה שוב' : 'הגלריה הועברה לארכיון'); loadAll(true); } catch (e) { fail(e); } }
@@ -872,7 +873,7 @@ function openEditor(g) {
       <label><input type="radio" name="stor" value="drive" ${ED.storage === 'drive' ? 'checked' : ''}><b>תיקייה בדרייב</b><small>כמו קודם, בלי מחיקה אוטומטית</small></label>
     </div></div>` : ''}
     <div class="fsec" id="sec-r2"><h4>תמונות</h4>
-      ${LOCAL ? `<div class="pickrow" style="margin-bottom:8px"><button type="button" class="btn pri" id="r2-mac">${ic('folder')}${isNew ? 'בחירת תיקייה מהמק' : 'הוספת תיקייה מהמק'}</button><span class="macok">✓ מעלה ברקע</span></div>` : ''}
+      ${LOCAL ? `<div class="pickrow" style="margin-bottom:8px"><button type="button" class="btn pri" id="r2-mac">${ic('folder')}${isNew ? 'בחירת תיקייה מהמק' : 'הוספת תיקייה מהמק'}</button><button type="button" class="btn ghost" id="r2-macf">${ic('plus')}${isNew ? 'בחירת תמונות מהמק' : 'הוספת תמונות מהמק'}</button><span class="macok">✓ מעלה ברקע</span></div>` : ''}
       <div class="pickrow"><button type="button" class="btn ghost" id="r2-dir">${ic('folder')}${isNew ? 'בחירת תיקייה' : 'הוספת תיקייה'}${LOCAL ? ' (מהדפדפן)' : ''}</button><button type="button" class="btn ghost" id="r2-files">${ic('plus')}${isNew ? 'בחירת קבצים' : 'הוספת קבצים'}</button></div>
       <div class="finfo" id="r2-sum">${isNew ? 'תת-תיקיות בתוך התיקייה יהפכו לפרקים בגלריה. ההעלאה מתחילה אחרי שלוחצים על "יצירת הגלריה".' : `${ED.count || 0} תמונות בגלריה. אפשר להוסיף עוד – תמונות שכבר עלו ידולגו.`}</div>
     </div>
@@ -948,15 +949,16 @@ function openEditor(g) {
     $('#r2-sum').innerHTML = esc(filesSummary(groupFiles(ED._files))) + (isNew ? '' : '<br>ההעלאה תתחיל אחרי שלוחצים "שמירה".');
   };
   $('#r2-dir').onclick = () => { ED._mac = null; pick(true); };
-  if ($('#r2-mac')) $('#r2-mac').onclick = async () => {
+  const macPickUi = async files => {
     try {
-      const r = await macPick();
+      const r = await macPick(files);
       if (!r) return;
       ED._mac = r; ED._files = null;
       $('#r2-sum').innerHTML = macSummary(r) + '<br>ההעלאה תרוץ ברקע במק – אפשר לסגור את הדפדפן באמצע.';
-      const ti = $('[data-k=title]', m); if (ti && !ti.value) { ti.value = r.name; ti.dispatchEvent(new Event('input')); }
+      const ti = $('[data-k=title]', m); if (ti && !ti.value && !files) { ti.value = r.name; ti.dispatchEvent(new Event('input')); }
     } catch (e) { fail(e); }
   };
+  if ($('#r2-mac')) { $('#r2-mac').onclick = () => macPickUi(false); $('#r2-macf').onclick = () => macPickUi(true); }
   $('#r2-files').onclick = () => pick(false);
 
   const sel = $('#e-folder');
