@@ -61,6 +61,9 @@ svg{display:block}
 .tab:hover,.tab.on{color:var(--ink);border-color:#d8d8d8;background:var(--soft)}
 @media(max-width:700px){.ibtn .lbl{display:none}.ibtn{padding:0 10px}.bar-logo{display:none}}
 
+.closes{display:flex;align-items:center;justify-content:center;gap:7px;margin:22px auto 0;padding:0 20px;font-size:13.5px;color:var(--muted);text-align:center}
+.closes svg{width:15px;height:15px;flex:none}
+.extnote{margin-top:14px;font-size:14px;color:var(--muted)}
 .intro{max-width:660px;margin:60px auto 10px;padding:0 24px;text-align:center;font-family:var(--serif);font-size:19px;line-height:1.85;color:#444;white-space:pre-line}
 
 /* ───── grid ───── */
@@ -230,6 +233,8 @@ const DICT = {
     empty:'עוד לא בחרת תמונות', emptySub:'לחצו על הלב שעל תמונה כדי להוסיף אותה למועדפים.',
     photos:'{n} תמונות', error:'משהו השתבש. נסו לרענן את הדף.', dlSection:'הורדת התיקייה',
     dlTitle:'הורדת התמונות', dlHelp:'התמונות יורדו באיכות מקורית, בקובץ ZIP אחד.', dlEverything:'כל התמונות',
+    closesOn:'הגלריה זמינה לצפייה ולהורדה עד {d}. כדאי להוריד את התמונות לפני כן.',
+    extendSub:'הגלריה נסגרה, אבל אפשר לפתוח אותה שוב לעוד שבוע כדי לצפות ולהוריד את התמונות.', extendBtn:'פתיחה לעוד שבוע', extendDone:'הגלריה נפתחה עד {d} ✓',
     dlPhoneOnly:'הורדה של כל הגלריה אפשרית רק מהמחשב. בטלפון אפשר לשמור תמונה בודדת (נגיעה בתמונה ואז בכפתור ההורדה), או לסמן תמונות בלב ולשמור את המועדפים.',
     dlHelpParts:'התמונות יורדו באיכות מקורית. בגלריה גדולה ההורדה תתחלק לכמה קובצי ZIP.',
     preparing:'מכין את התמונה…', prepDl:'מכין את ההורדה…', dlStarted:'ההורדה התחילה', progress:'{n} מתוך {m} · {mb}', stop:'עצירה', dlDone:'ההורדה הסתיימה', dlFailed:'{n} קבצים לא ירדו. נסו להוריד אותם בנפרד.',
@@ -251,6 +256,8 @@ const DICT = {
     empty:'No favorites yet', emptySub:'Tap the heart on a photo to add it to your favorites.',
     photos:'{n} photos', error:'Something went wrong. Please refresh the page.', dlSection:'Download folder',
     dlTitle:'Download photos', dlHelp:'Photos download in full resolution as one ZIP file.', dlEverything:'All photos',
+    closesOn:'This gallery is available until {d}. Please download your photos before then.',
+    extendSub:'This gallery has closed, but you can reopen it for one more week to view and download your photos.', extendBtn:'Reopen for a week', extendDone:'Reopened until {d} ✓',
     dlPhoneOnly:'Downloading the whole gallery is available on a computer. On your phone you can save single photos (tap a photo, then the download button) or heart photos and save your favorites.',
     dlHelpParts:'Photos download in full resolution. Large galleries are split into several ZIP files.',
     preparing:'Preparing…', prepDl:'Preparing download…', dlStarted:'Download started', progress:'{n} of {m} · {mb}', stop:'Stop', dlDone:'Download complete', dlFailed:'{n} files failed. Try downloading them individually.',
@@ -262,6 +269,7 @@ const DICT = {
 let L = DICT.he, RTL = true;
 
 const ICONS = {
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   share:'<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/>',
@@ -303,9 +311,13 @@ function applySettings(s) {
   document.documentElement.style.setProperty('--logo-h', (LOGO_H[S.logoSize] || LOGO_H.l) + 'px');
   if (logoSrc(64)) $('#favicon').href = logoSrc(64);
 }
-const thumb  = (id, w) => `https://lh3.googleusercontent.com/d/${id}=w${w}`;
-const thumb2 = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
-const dlUrl  = id => `https://drive.google.com/uc?export=download&id=${id}`;
+// תמונות ב-Cloudflare R2: מזהה בצורה r-<גלריה>-<קובץ>. ממוזער (t) 800px, תצוגה (p) 2048px, מקור (o)
+const R2RX = /^r-([a-z0-9]+)-([a-z0-9]+)$/, EXT = {};
+const isR2 = id => R2RX.test(String(id || ''));
+const r2u = (id, kind) => { const m = R2RX.exec(id); return m && S.r2Public ? `${S.r2Public}g/${m[1]}/${kind}/${m[2]}.${kind === 'o' ? (EXT[id] || 'jpg') : 'jpg'}` : ''; };
+const thumb  = (id, w) => isR2(id) ? r2u(id, w <= 800 ? 't' : 'p') : `https://lh3.googleusercontent.com/d/${id}=w${w}`;
+const thumb2 = (id, w) => isR2(id) ? r2u(id, 'p') : `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
+const dlUrl  = id => isR2(id) ? r2u(id, 'o') : `https://drive.google.com/uc?export=download&id=${id}`;
 function setImg(img, id, w) {
   img.dataset.fb = '';
   img.onerror = () => { if (!img.dataset.fb) { img.dataset.fb = '1'; img.src = thumb2(id, w); } };
@@ -388,12 +400,27 @@ async function init() {
   applySettings(r.settings);
   if (r.meta) { setLang(r.meta.lang); document.title = (r.meta.title || 'Gallery') + (S.studioName ? ' | ' + S.studioName : ''); }
   if (r.error) {
+    if (r.error === 'expired' && r.meta && r.meta.canExtend) return showExtend(r.meta);
     const m = { notfound:[L.notfound, L.notfoundSub], expired:[L.expired, L.contact], unavailable:[L.unavailable, L.contact] }[r.error] || [L.error, ''];
     return showMsg(m[0], m[1]);
   }
   if (r.locked) return showLock(r.meta);
   if (count) sstore.set(viewKey, '1');
   start(r);
+}
+
+// גלריה שנסגרה – הלקוח יכול לבקש הארכה של שבוע (פעם אחת)
+function showExtend(meta) {
+  $('#app').innerHTML = `<div class="msg"><div class="brand">${brandHtml()}</div><h1>${esc(L.expired)}</h1>
+    <p>${esc(L.extendSub)}</p><button class="btn" id="extb" style="margin-top:22px">${esc(L.extendBtn)}</button><p class="extnote" id="extn"></p></div>`;
+  $('#extb').onclick = async () => {
+    const b = $('#extb'); b.disabled = true;
+    try {
+      const r = await api('requestExtension', SLUG, st.visitor && st.visitor.name || '');
+      if (r && r.ok) { $('#extn').textContent = fmt(L.extendDone, { d: fmtDate(r.expires) }); setTimeout(() => location.reload(), 1600); }
+      else { $('#extn').textContent = L.contact; }
+    } catch (e) { b.disabled = false; $('#extn').textContent = L.error; }
+  };
 }
 
 function showMsg(title, sub) {
@@ -433,6 +460,7 @@ function showLock(meta) {
 }
 
 function start(r) {
+  (r.sections || []).forEach(s => (s.items || []).forEach(it => { if (it.e) EXT[it.id] = it.e; }));
   st.meta = r.meta; st.folderUrl = r.folderUrl || ''; st.sections = r.sections || [];
   st.items = []; st.byId = {};
   st.sections.forEach((s, si) => s.items.forEach(it => { it.s = si; st.items.push(it); st.byId[it.id] = it; }));
@@ -467,6 +495,7 @@ function render() {
     </header>
     <div class="bar" id="bar"></div>
     ${m.message ? `<div class="intro">${esc(m.message)}</div>` : ''}
+    ${m.storage === 'r2' && m.closes ? `<div class="closes">${ic('clock')}${esc(fmt(L.closesOn, { d: fmtDate(m.closes) }))}</div>` : ''}
     <main class="main" id="main"></main>
     <footer class="foot">${footerHtml()}</footer>`;
   const cb = $('.cover-bg');
@@ -729,6 +758,11 @@ async function fetchFile(it, tries) {
   tries = tries || 3;
   for (let a = 1; ; a++) {
     try {
+      if (isR2(it.id)) {
+        const r = await fetch(dlUrl(it.id), { credentials: 'omit' });
+        if (!r.ok) throw new Error('http ' + r.status);
+        return new Uint8Array(await r.arrayBuffer());
+      }
       if (API_KEY && KEYOK !== false) {
         const r = await fetch(fileUrl(it.id));
         if (r.ok) { KEYOK = true; return new Uint8Array(await r.arrayBuffer()); }
@@ -785,7 +819,7 @@ async function download(it) {
   api('logDownload', SLUG, st.token, 'file').catch(() => {});
   if (!HAS_KEY) return openUrl(dlUrl(it.id));
   // רק במחשב: בטלפון קישור של גוגל נפתח באפליקציית Drive, אז שם מורידים דרך האתר
-  if (!MOBILE && !API_KEY) { quickDownload(it); toast(L.dlStarted); return; }
+  if (!MOBILE && !API_KEY && !isR2(it.id)) { quickDownload(it); toast(L.dlStarted); return; }
   busy(L.preparing);
   let data;
   try { data = await fetchFile(it); }

@@ -168,6 +168,20 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .logoprev{margin-top:8px;padding:14px;border-radius:10px;background:linear-gradient(135deg,#55595c,#2c2f31);display:none;text-align:center}
 .logoprev img{max-height:70px;max-width:100%;object-fit:contain}
 
+#upl{position:fixed;left:16px;bottom:16px;z-index:70;width:min(420px,calc(100vw - 32px));background:#fff;border:1px solid var(--line,#e5e5e5);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.18);padding:14px 16px;font-size:13px}
+.upl-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.upl-h b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upl-bar{height:8px;border-radius:4px;background:#eee;overflow:hidden}
+.upl-bar i{display:block;height:100%;background:var(--accent,#1a1a1a);transition:width .6s}
+.upl-t{margin-top:8px;font-variant-numeric:tabular-nums}
+.upl-s{margin-top:4px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stor{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stor label{border:1.5px solid #e3e3e3;border-radius:12px;padding:12px 14px;cursor:pointer;font-size:14px;line-height:1.5}
+.stor label small{display:block;color:var(--muted);font-size:12.5px}
+.stor input{display:none}
+.stor label:has(input:checked){border-color:var(--accent,#1a1a1a);background:#fafafa}
+.pickrow{display:flex;gap:8px;flex-wrap:wrap}
+.gdel{font-size:12.5px;color:var(--muted);margin-top:4px}
 #toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#171717;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.3s;z-index:80;max-width:90vw;text-align:center;line-height:1.5}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
@@ -212,8 +226,9 @@ const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ss = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} }, del(k){ try { localStorage.removeItem(k); } catch(e){} } };
-const thumb = (id, w) => `https://lh3.googleusercontent.com/d/${id}=w${w}`;
-const thumb2 = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
+const r2u = (id, kind) => { const m = /^r-([a-z0-9]+)-([a-z0-9]+)$/.exec(id || ''); return m && DATA && DATA.settings.r2Public ? `${DATA.settings.r2Public}g/${m[1]}/${kind}/${m[2]}.jpg` : ''; };
+const thumb = (id, w) => r2u(id, 't') ? r2u(id, w <= 800 ? 't' : 'p') : `https://lh3.googleusercontent.com/d/${id}=w${w}`;
+const thumb2 = (id, w) => r2u(id, 'p') || `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
 const imgTag = (id, w, cls) => id ? `<img ${cls ? `class="${cls}"` : ''} src="${thumb(id, w)}" loading="lazy" alt="" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='${thumb2(id, w)}'}">` : '';
 const galUrl = slug => { const g = DATA && DATA.galleries.find(x => x.slug === slug); return g && g.shareUrl ? g.shareUrl : SITE + '?g=' + encodeURIComponent(slug); };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -245,6 +260,206 @@ async function call(fn, ...a) {
   }
 }
 const fail = e => { if (String(e && e.message) !== 'auth') toast(String((e && e.message) || e), true); };
+
+
+/* ───── העלאה ל-Cloudflare R2 ───── */
+const R2RX = /^r-([a-z0-9]+)-([a-z0-9]+)$/;
+const IMG_OK = /\.(jpe?g|png|webp)$/i;
+const rid = n => { const c = 'abcdefghijkmnpqrstuvwxyz23456789', a = crypto.getRandomValues(new Uint8Array(n)); let s = ''; a.forEach(x => s += c[x % c.length]); return s; };
+const fmtBytes = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.max(0, Math.round(b / 1e6)) + ' MB';
+const natCmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+function pickFiles(folder) {
+  return new Promise(res => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.multiple = true; i.accept = 'image/jpeg,image/png,image/webp';
+    if (folder) i.webkitdirectory = true;
+    i.onchange = () => res(Array.from(i.files || []));
+    i.click();
+  });
+}
+
+/** מסדר קבצים לפי תת-תיקיות (כל תת-תיקייה = פרק בגלריה) */
+function groupFiles(files) {
+  const ok = [], skipped = [];
+  files.forEach(f => {
+    if (/(^|\/)\./.test(f.webkitRelativePath || f.name)) return; // קבצים נסתרים של המק
+    (IMG_OK.test(f.name) ? ok : skipped).push(f);
+  });
+  ok.forEach(f => {
+    const parts = (f.webkitRelativePath || f.name).split('/');
+    f._sec = parts.length >= 3 ? parts[1] : '';
+  });
+  ok.sort((a, b) => natCmp(a._sec, b._sec) || natCmp(a.name, b.name));
+  return { ok, skipped };
+}
+function filesSummary(g) {
+  if (!g.ok.length) return 'לא נבחרו תמונות';
+  const secs = [...new Set(g.ok.map(f => f._sec).filter(Boolean))];
+  const size = g.ok.reduce((a, f) => a + f.size, 0);
+  return `${g.ok.length} תמונות · ${fmtBytes(size)}${secs.length ? ` · ${secs.length} פרקים (${secs.map(esc).join(', ')})` : ''}${g.skipped.length ? ` · ${g.skipped.length} קבצים שאינם JPG/PNG ידולגו` : ''}`;
+}
+
+/** גרסת צפייה (2048) וממוזער (800) נוצרים בדפדפן */
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file);
+  const W = bmp.width, H = bmp.height;
+  const draw = (src, sw, sh, max) => {
+    const s = Math.min(1, max / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, w, h); return c;
+  };
+  const toBlob = (c, q) => new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('jpeg')), 'image/jpeg', q));
+  const pc = draw(bmp, W, H, 2048);
+  bmp.close && bmp.close();
+  const tc = draw(pc, pc.width, pc.height, 800);
+  const [p, t] = await Promise.all([toBlob(pc, .86), toBlob(tc, .8)]);
+  return { w: W, h: H, p, t };
+}
+
+let UP = null; // העלאה פעילה
+function putFile(url, body, type, onProg) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url); x.setRequestHeader('Content-Type', type);
+    x.upload.onprogress = e => onProg && onProg(e.loaded);
+    x.onload = () => { UP && UP.xhrs.delete(x); x.status < 300 ? res() : rej(new Error('Cloudflare ' + x.status)); };
+    x.onerror = () => { UP && UP.xhrs.delete(x); rej(new Error('network')); };
+    x.onabort = () => { UP && UP.xhrs.delete(x); rej(new Error('aborted')); };
+    UP && UP.xhrs.add(x);
+    x.send(body);
+  });
+}
+async function retry(fn, tries) {
+  for (let a = 1; ; a++) {
+    try { return await fn(); }
+    catch (e) { if (a >= (tries || 5) || (UP && UP.stopped)) throw e; await new Promise(r => setTimeout(r, Math.min(15000, 1000 * 2 ** a))); }
+  }
+}
+
+async function readManifest(g) {
+  const base = DATA.settings.r2Public;
+  const gid = (g.folderId || '').replace(/^r2:/, '');
+  try {
+    const r = await fetch(`${base}g/${gid}/manifest.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (r.ok) return await r.json();
+  } catch (e) {}
+  return { v: 1, sections: [] };
+}
+
+/** מעלה תמונות לגלריה. רץ ברקע עם חלונית התקדמות בפינה */
+async function uploadToR2(g, files) {
+  if (UP) { toast('כבר יש העלאה פעילה. חכו שתסתיים', true); return false; }
+  const grp = groupFiles(files);
+  if (!grp.ok.length) { toast('לא נמצאו תמונות JPG/PNG', true); return false; }
+  const man = await readManifest(g);
+  man.sections = man.sections || [];
+  const have = new Set();
+  man.sections.forEach(s => (s.items || []).forEach(i => have.add((s.title || '') + '/' + i.n)));
+  const todo = grp.ok.filter(f => !have.has(f._sec + '/' + f.name));
+  const skippedDup = grp.ok.length - todo.length;
+  if (!todo.length) { toast('כל התמונות כבר הועלו לגלריה הזו'); return true; }
+
+  const total = todo.reduce((a, f) => a + f.size, 0);
+  UP = { g, stopped: false, xhrs: new Set(), done: 0, n: todo.length, bytes: 0, total, t0: Date.now(), cur: '', failed: [], inflight: {} };
+  let wake = null;
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  const guard = e => { e.preventDefault(); e.returnValue = ''; };
+  window.addEventListener('beforeunload', guard);
+  drawUpl();
+  const tick = setInterval(drawUpl, 1000);
+
+  // מוסיפים תמונה ל-manifest ושומרים כל כמה תמונות, כך שגם אם ההעלאה נעצרה, מה שעלה כבר מופיע בגלריה
+  const secOf = title => { let s = man.sections.find(x => (x.title || '') === title); if (!s) { s = { title, items: [] }; man.sections.push(s); } return s; };
+  let manDirty = 0, manChain = Promise.resolve();
+  const saveManifest = () => {
+    manChain = manChain.then(async () => {
+      man.sections.forEach(s => s.items.sort((a, b) => natCmp(a.n, b.n)));
+      man.sections.sort((a, b) => (a.title ? 1 : 0) - (b.title ? 1 : 0) || natCmp(a.title || '', b.title || ''));
+      man.updated = new Date().toISOString();
+      const r = await call('adminR2Presign', g.id, [], true);
+      await retry(() => putFile(r.manifest, new Blob([JSON.stringify(man)], { type: 'application/json' }), 'application/json'));
+      manDirty = 0;
+    }).catch(e => console.error('manifest', e));
+    return manChain;
+  };
+
+  // כתובות העלאה חתומות – בקבוצות
+  const queue = todo.map(f => ({ f, fid: rid(11), ext: (f.name.split('.').pop() || 'jpg').toLowerCase() }));
+  const urls = {};
+  let presignAt = 0, presignP = null;
+  const ensureUrls = async idx => {
+    while (!urls[queue[idx].fid]) {
+      if (!presignP) {
+        const batch = queue.slice(presignAt, presignAt + 30); presignAt += batch.length;
+        presignP = call('adminR2Presign', g.id, batch.map(q => ({ fid: q.fid, ext: q.ext })), false)
+          .then(r => { r.files.forEach(x => { urls[x.fid] = x; }); }).finally(() => { presignP = null; });
+      }
+      await presignP;
+    }
+    return urls[queue[idx].fid];
+  };
+
+  let next = 0;
+  const worker = async () => {
+    while (!UP.stopped && next < queue.length) {
+      const idx = next++, q = queue[idx], f = q.f;
+      UP.cur = f.name;
+      try {
+        const img = await prepImage(f);
+        const u = await ensureUrls(idx);
+        UP.inflight[q.fid] = 0;
+        await Promise.all([
+          retry(() => putFile(u.t, img.t, 'image/jpeg')),
+          retry(() => putFile(u.p, img.p, 'image/jpeg')),
+          retry(() => putFile(u.o, f, f.type || 'image/jpeg', b => { UP.inflight[q.fid] = b; })),
+        ]);
+        delete UP.inflight[q.fid];
+        UP.bytes += f.size; UP.done++;
+        secOf(f._sec).items.push({ id: `r-${(g.folderId || '').replace(/^r2:/, '')}-${q.fid}`, n: f.name, w: img.w, h: img.h, e: q.ext, s: f.size });
+        if (++manDirty >= 15) saveManifest();
+      } catch (e) {
+        delete UP.inflight[q.fid];
+        if (!UP.stopped) UP.failed.push(f.name + ' (' + (e.message || e) + ')');
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  clearInterval(tick);
+  if (manDirty || UP.done) await saveManifest();
+  let doneRes = null;
+  try { doneRes = await call('adminR2Done', g.id); } catch (e) { fail(e); }
+  const res = { done: UP.done, n: UP.n, failed: UP.failed, stopped: UP.stopped, skippedDup, count: doneRes ? doneRes.count : 0, warn: doneRes && doneRes.warn };
+  UP = null;
+  window.removeEventListener('beforeunload', guard);
+  try { wake && wake.release(); } catch (e) {}
+  drawUpl();
+  if (res.failed.length) {
+    modal('חלק מהתמונות לא עלו', `<div class="mbody"><p class="note">עלו ${res.done} מתוך ${res.n}. אלה לא עלו:</p><div class="vnote ltr" style="max-height:220px;overflow:auto;white-space:pre-line">${esc(res.failed.join('\n'))}</div>
+      <p class="note" style="margin-top:12px">אפשר לבחור שוב את אותה תיקייה ב"הוספת תמונות". תמונות שכבר עלו ידולגו אוטומטית.</p></div>`, `<button class="btn pri" data-close>הבנתי</button>`);
+  } else if (res.stopped) toast(`ההעלאה נעצרה. עלו ${res.done} מתוך ${res.n}`);
+  else toast(`ההעלאה הסתיימה: ${res.done} תמונות${skippedDup ? ` (${skippedDup} כבר היו בגלריה)` : ''} ✓`);
+  if (res.warn) toast(res.warn, true);
+  await loadAll(true);
+  return res;
+}
+
+function drawUpl() {
+  let el = $('#upl');
+  if (!UP) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'upl'; document.body.appendChild(el); }
+  const live = Object.values(UP.inflight).reduce((a, b) => a + b, 0);
+  const sent = UP.bytes + live, secs = (Date.now() - UP.t0) / 1000;
+  const speed = secs > 2 ? sent / secs : 0;
+  const left = speed ? (UP.total - sent) / speed : 0;
+  const eta = !speed ? 'מחשב…' : left < 60 ? 'פחות מדקה' : left < 3600 ? `כ-${Math.ceil(left / 60)} דק׳` : `כ-${(left / 3600).toFixed(1)} שעות`;
+  el.innerHTML = `<div class="upl-h"><b>מעלה ל-Cloudflare · ${esc(UP.g.title || UP.g.slug)}</b><button class="btn ghost sm" id="upl-stop">${UP.stopped ? 'עוצר…' : 'עצירה'}</button></div>
+    <div class="upl-bar"><i style="width:${UP.total ? Math.min(100, sent / UP.total * 100) : 0}%"></i></div>
+    <div class="upl-t">${UP.done} מתוך ${UP.n} · ${fmtBytes(sent)} מתוך ${fmtBytes(UP.total)}${speed ? ` · ${(speed / 1e6).toFixed(1)} MB/s` : ''} · ${eta}</div>
+    <div class="upl-s">${esc(UP.cur)} · אל תסגרו את הלשונית הזו עד הסוף</div>`;
+  $('#upl-stop').onclick = () => { if (!UP) return; UP.stopped = true; UP.xhrs.forEach(x => { try { x.abort(); } catch (e) {} }); drawUpl(); };
+}
 
 /* ───── modal ───── */
 function modal(title, body, foot, size) {
@@ -337,6 +552,7 @@ function renderCards() {
       <div class="gbody">
         <div class="gt">${esc(g.title || g.slug)}</div>
         <div class="gs">${esc([g.client, fmtDate(g.date)].filter(Boolean).join(' · '))}</div>
+        ${g.storage === 'r2' ? `<div class="gdel">${g.purged ? 'התמונות נמחקו מ-Cloudflare' : `${g.count || 0} תמונות · נסגרת ${esc(fmtDate(g.expires))}${g.extended ? ' (הוארכה)' : ''} · נמחקת ${esc(fmtDate(g.deleteAt))}`}</div>` : ''}
         <div class="stats"><span title="צפיות">${ic('eye')}${g.views}</span><span title="הורדות">${ic('download')}${g.downloads}</span><span title="תמונות שסומנו כמועדפות">${ic('heart')}${g.favorites}</span><span title="הערות">${ic('comment')}${g.comments}</span></div>
         ${g.submitted ? `<span class="selb" data-a="sel">${ic('check')}התקבלה בחירה${g.submitted > 1 ? ` (${g.submitted})` : ''}</span>` : ''}
         <div class="gacts">
@@ -364,7 +580,7 @@ function openMore(g) {
   const m = modal(esc(g.title || g.slug), `<div class="menu">
     <button data-m="open">${ic('ext')}פתיחת הגלריה</button>
     <button data-m="msg">${ic('msg')}העתקת הודעה ללקוח (קישור + סיסמה)</button>
-    <a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>
+    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('plus')}הוספת תמונות (תיקייה)</button>`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
     <button data-m="refresh">${ic('refresh')}רענון רשימת התמונות</button>
     <button data-m="archive">${ic('archive')}${archived ? 'החזרה מהארכיון' : 'העברה לארכיון (הגלריה תיסגר ללקוח)'}</button>
     <button data-m="del" class="red">${ic('trash')}מחיקת הגלריה</button></div>`);
@@ -372,10 +588,13 @@ function openMore(g) {
     const k = b.dataset.m;
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
+    if (k === 'add') { closeModal(); const files = await pickFiles(true); if (files.length) uploadToR2(g, files); return; }
     if (k === 'refresh') { closeModal(); toast('מרענן…'); try { const r = await call('adminRefresh', g.id); toast(`הרשימה עודכנה: ${r.count} קבצים`); } catch (e) { fail(e); } }
     if (k === 'archive') { closeModal(); try { await call('adminSetStatus', g.id, archived ? 'active' : 'archived'); toast(archived ? 'הגלריה פעילה שוב' : 'הגלריה הועברה לארכיון'); loadAll(true); } catch (e) { fail(e); } }
     if (k === 'del') {
-      const r = await confirmBox('מחיקת גלריה', `<p class="note">הגלריה "${esc(g.title || g.slug)}" תוסר מהאתר, יחד עם הבחירות וההערות שלה.<br><b>התמונות עצמן לא יימחקו מהדרייב.</b></p>
+      const r = g.storage === 'r2'
+        ? await confirmBox('מחיקת גלריה', `<p class="note">הגלריה "${esc(g.title || g.slug)}" תוסר מהאתר, יחד עם הבחירות וההערות שלה.<br><b>התמונות יימחקו מ-Cloudflare לצמיתות.</b> ודאו שיש לכם עותק במחשב.</p>`, 'מחיקה לצמיתות', true)
+        : await confirmBox('מחיקת גלריה', `<p class="note">הגלריה "${esc(g.title || g.slug)}" תוסר מהאתר, יחד עם הבחירות וההערות שלה.<br><b>התמונות עצמן לא יימחקו מהדרייב.</b></p>
         <label class="sw"><span class="t">להפוך את התיקייה בדרייב לפרטית<small>כדי שאף אחד לא יוכל לפתוח את התמונות דרך קישור</small></span><input type="checkbox" name="priv" checked><i></i></label>`, 'מחיקה', true);
       if (!r) return;
       try { await call('adminDeleteGallery', g.id, r.priv); toast('הגלריה נמחקה'); loadAll(true); } catch (e) { fail(e); }
@@ -388,11 +607,21 @@ let ED = null;
 function openEditor(g) {
   const isNew = !g;
   ED = Object.assign({ id:'', folderId:'', title:'', client:'', clientEmail:'', date: today(), slug:'', password:'', expires:'',
-    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'' }, g || {});
-  ED._slugTouched = !isNew;
+    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'',
+    storage: DATA.settings.r2On ? 'r2' : 'drive' }, g || {});
+  ED._slugTouched = !isNew; ED._files = null;
+  const S2 = DATA.settings, isR2 = () => ED.storage === 'r2';
   const sw = (k, t, sub) => `<label class="sw"><span class="t">${t}${sub ? `<small>${sub}</small>` : ''}</span><input type="checkbox" data-k="${k}" ${ED[k] ? 'checked' : ''}><i></i></label>`;
   const m = modal(isNew ? 'גלריה חדשה' : 'עריכת גלריה', `<div class="mbody"><form id="ef" autocomplete="off">
-    <div class="fsec"><h4>תיקייה בדרייב</h4>
+    ${isNew && S2.r2On ? `<div class="fsec"><h4>איפה התמונות?</h4><div class="stor">
+      <label><input type="radio" name="stor" value="r2" ${ED.storage === 'r2' ? 'checked' : ''}><b>העלאה ל-Cloudflare</b><small>בוחרים תיקייה מהמחשב. נסגרת ללקוח אחרי ${S2.r2Close} ימים ונמחקת אחרי ${S2.r2Delete}</small></label>
+      <label><input type="radio" name="stor" value="drive" ${ED.storage === 'drive' ? 'checked' : ''}><b>תיקייה בדרייב</b><small>כמו קודם, בלי מחיקה אוטומטית</small></label>
+    </div></div>` : ''}
+    <div class="fsec" id="sec-r2"><h4>תמונות</h4>
+      <div class="pickrow"><button type="button" class="btn ghost" id="r2-dir">${ic('folder')}${isNew ? 'בחירת תיקייה' : 'הוספת תיקייה'}</button><button type="button" class="btn ghost" id="r2-files">${ic('plus')}${isNew ? 'בחירת קבצים' : 'הוספת קבצים'}</button></div>
+      <div class="finfo" id="r2-sum">${isNew ? 'תת-תיקיות בתוך התיקייה יהפכו לפרקים בגלריה. ההעלאה מתחילה אחרי שלוחצים על "יצירת הגלריה".' : `${ED.count || 0} תמונות בגלריה. אפשר להוסיף עוד – תמונות שכבר עלו ידולגו.`}</div>
+    </div>
+    <div class="fsec" id="sec-drive"><h4>תיקייה בדרייב</h4>
       <div class="fl"><div class="inline"><select class="inp" id="e-folder"><option value="">טוען תיקיות…</option></select>
         <button type="button" class="btn ghost" id="e-new">${ic('plus')}חדשה</button><button type="button" class="btn ghost" id="e-paste">${ic('link')}קישור</button></div>
         <div id="e-folderx"></div>
@@ -409,7 +638,7 @@ function openEditor(g) {
     </div>
     <div class="fsec"><h4>גישה</h4>
       <div class="frow"><div class="fl"><label>סיסמה</label><div class="inline"><input class="inp ltr" data-k="password" value="${esc(ED.password)}" placeholder="ללא סיסמה"><button type="button" class="btn ghost" id="e-gen">יצירה</button></div></div>
-        <div class="fl"><label>תאריך תפוגה</label><input class="inp" type="date" data-k="expires" value="${esc(ED.expires)}"><div class="hint">ריק = ללא הגבלה</div></div></div>
+        <div class="fl"><label>תאריך תפוגה</label><input class="inp" type="date" data-k="expires" value="${esc(ED.expires)}"><div class="hint" id="e-exphint">ריק = ללא הגבלה</div></div></div>
     </div>
     <div class="fsec"><h4>אפשרויות ללקוח</h4>
       ${sw('allowDownload', 'הורדת תמונות', 'הורדת תמונה בודדת או את כל התיקייה באיכות מקורית')}
@@ -442,6 +671,30 @@ function openEditor(g) {
   };
   favSw.onchange = sync; dlSw.onchange = sync; wmI.oninput = sync; sync();
 
+  // Cloudflare או דרייב
+  const expI = $('[data-k=expires]', m);
+  const syncStor = () => {
+    $('#sec-r2').style.display = isR2() ? '' : 'none';
+    $('#sec-drive').style.display = isR2() ? 'none' : '';
+    if (isR2() && isNew) {
+      expI.value = ''; expI.disabled = true;
+      $('#e-exphint').textContent = `נקבע אוטומטית: נסגרת אחרי ${S2.r2Close} ימים (הלקוח יכול לבקש עוד ${S2.r2Extend}), ונמחקת לצמיתות אחרי ${S2.r2Delete} ימים`;
+    } else if (isR2()) {
+      expI.disabled = false;
+      $('#e-exphint').textContent = `התמונות יימחקו לצמיתות ב-${fmtDate(ED.deleteAt)}, גם אם התאריך כאן מאוחר יותר`;
+    } else { expI.disabled = false; $('#e-exphint').textContent = 'ריק = ללא הגבלה'; }
+    if (isR2() && !isNew) loadCovers(false);
+  };
+  $$('input[name=stor]', m).forEach(r => r.onchange = () => { ED.storage = r.value; syncStor(); if (!isR2() && !ED._foldersLoaded) loadFolders(); });
+  const pick = async folder => {
+    const files = await pickFiles(folder);
+    if (!files.length) return;
+    ED._files = (ED._files || []).concat(files);
+    $('#r2-sum').innerHTML = esc(filesSummary(groupFiles(ED._files))) + (isNew ? '' : '<br>ההעלאה תתחיל אחרי שלוחצים "שמירה".');
+  };
+  $('#r2-dir').onclick = () => pick(true);
+  $('#r2-files').onclick = () => pick(false);
+
   const sel = $('#e-folder');
   sel.onchange = () => { ED.folderId = sel.value; if (sel.value) loadCovers(false); };
   $('#e-new').onclick = () => {
@@ -467,7 +720,7 @@ function openEditor(g) {
       catch (e) { fail(e); b.disabled = false; }
     };
   };
-  call('adminListFolders').then(r => {
+  const loadFolders = () => (ED._foldersLoaded = true, call('adminListFolders')).then(r => {
     const opts = r.folders.map(f => {
       const used = f.linkedTo && f.id !== ED.folderId;
       return `<option value="${esc(f.id)}" ${used ? 'disabled' : ''}>${esc(f.name)}${used ? ' — בשימוש: ' + esc(f.linkedTo) : ''}</option>`;
@@ -479,11 +732,14 @@ function openEditor(g) {
     if (!r.folders.length && !ED.folderId) $('#e-finfo').innerHTML = 'אין עדיין תיקיות בתוך ״גלריות ללקוחות״. צרו תיקייה חדשה או הדביקו קישור לתיקייה קיימת.';
     if (ED.folderId) loadCovers(false);
   }).catch(fail);
+  syncStor();
+  if (!isR2()) loadFolders();
 
   $('#e-save').onclick = async () => {
-    const data = { id: ED.id, folderId: ED.folderId, coverId: ED.coverId, coverPos: ED.coverPos };
+    const data = { id: ED.id, folderId: ED.folderId, coverId: ED.coverId, coverPos: ED.coverPos, storage: ED.storage };
     $$('[data-k]', m).forEach(i => { data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
-    if (!data.folderId) return toast('בחרו תיקייה לגלריה', true);
+    if (!isR2() && !data.folderId) return toast('בחרו תיקייה לגלריה', true);
+    if (isR2() && isNew && !(ED._files && groupFiles(ED._files).ok.length)) return toast('בחרו תיקייה או קבצים להעלאה', true);
     if (!data.title.trim()) { titleI.focus(); return toast('תנו שם לגלריה', true); }
     const b = $('#e-save'); b.disabled = true; b.textContent = 'שומר…';
     try {
@@ -491,8 +747,15 @@ function openEditor(g) {
       closeModal();
       await loadAll(true);
       const g = DATA.galleries.find(x => x.id === r.id);
-      if (r.warn) toast(r.warn, true);
-      if (isNew && g) showShare(g); else if (!r.warn) toast('נשמר');
+      if (r.warn && !isR2()) toast(r.warn, true);
+      if (isR2() && ED._files && g) {
+        const files = ED._files;
+        if (!isNew) toast('נשמר. ההעלאה מתחילה');
+        uploadToR2(g, files).then(res => {
+          const g2 = DATA.galleries.find(x => x.id === r.id);
+          if (isNew && g2 && res && res.done) showShare(g2);
+        });
+      } else if (isNew && g) showShare(g); else if (!r.warn) toast('נשמר');
     } catch (e) { fail(e); b.disabled = false; b.textContent = isNew ? 'יצירת הגלריה' : 'שמירה'; }
   };
 }
@@ -507,6 +770,21 @@ async function loadCovers(fresh) {
   const box = $('#e-covers'), info = $('#e-finfo');
   if (!box) return;
   box.innerHTML = '<span class="finfo">טוען תמונות…</span>';
+  if (ED.storage === 'r2') {
+    const man = await readManifest(ED);
+    const imgs = []; (man.sections || []).forEach(s => (s.items || []).forEach(i => imgs.push(i)));
+    if (!$('#e-covers')) return;
+    if (!imgs.length) { box.innerHTML = '<span class="finfo">עוד אין תמונות בגלריה</span>'; renderFocal(); return; }
+    if (!ED.coverId || !imgs.some(i => i.id === ED.coverId)) { ED.coverId = imgs[0].id; ED.coverPos = '50% 50%'; }
+    box.innerHTML = imgs.slice(0, 400).map(i => `<button type="button" data-id="${esc(i.id)}" class="${i.id === ED.coverId ? 'on' : ''}" title="${esc(i.n)}">${imgTag(i.id, 240)}</button>`).join('');
+    $$('button', box).forEach(b => b.onclick = () => {
+      if (ED.coverId !== b.dataset.id) { ED.coverId = b.dataset.id; ED.coverPos = '50% 50%'; }
+      $$('button', box).forEach(x => x.classList.toggle('on', x === b));
+      renderFocal();
+    });
+    renderFocal();
+    return;
+  }
   try {
     const r = await call('adminFolderPhotos', ED.folderId, fresh);
     if (!$('#e-covers')) return;
@@ -562,6 +840,7 @@ function showShare(g) {
     <p class="note">זה הקישור לשלוח ללקוח${g.password ? ' (יחד עם הסיסמה)' : ''}:</p>
     <div class="inline"><input class="inp ltr" readonly value="${esc(galUrl(g.slug))}"><button class="btn ghost" id="s-c">העתקה</button></div>
     ${g.password ? `<p class="note" style="margin-top:10px">סיסמה: <b class="ltr">${esc(g.password)}</b></p>` : ''}
+    ${/\/g\//.test(galUrl(g.slug)) ? `<p class="note" style="margin-top:10px">⏳ הקישור והתמונה בוואטסאפ יהיו מוכנים בעוד כ-2 דקות (GitHub צריך לעדכן את האתר). כדאי לחכות לפני שפותחים או שולחים, אחרת וואטסאפ עלול לזכור את הקישור בלי תמונה.</p>` : ''}
   </div>`, `<a class="btn ghost" href="${esc(galUrl(g.slug))}" target="_blank" rel="noopener">${ic('ext')}פתיחה</a><button class="btn pri" id="s-m">${ic('msg')}העתקת הודעה ללקוח</button>`);
   $('#s-c', m).onclick = () => copy(galUrl(g.slug), 'הקישור הועתק');
   $('#s-m', m).onclick = () => copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ');
@@ -640,6 +919,14 @@ function openSettings() {
       <div class="frow">${f('phone', 'טלפון', '050-0000000', 'ltr')}${f('whatsapp', 'וואטסאפ', '050-0000000', 'ltr')}</div>
       <div class="frow">${f('instagram', 'אינסטגרם', '@username', 'ltr')}${f('facebook', 'פייסבוק', 'page-name', 'ltr')}</div>
       <div class="frow">${f('website', 'אתר', 'www.example.co.il', 'ltr')}${f('email', 'אימייל', 'me@example.com', 'ltr')}</div>
+    </div>
+    <div class="fsec"><h4>אחסון ב-Cloudflare R2</h4>
+      <p class="finfo" style="margin-top:0">גלריות חדשות עולות ל-Cloudflare, נסגרות ללקוח אחרי ${s.r2Close || 21} ימים ונמחקות אוטומטית אחרי ${s.r2Delete || 30}. ${s.r2On ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
+      <div class="frow"><div class="fl"><label>Account ID</label><input class="inp ltr" data-s="r2Account" value="${esc(s.r2Account || '')}" placeholder="32 תווים"></div>
+        <div class="fl"><label>שם ה-bucket</label><input class="inp ltr" data-s="r2Bucket" value="${esc(s.r2Bucket || '')}" placeholder="galleries"></div></div>
+      <div class="frow"><div class="fl"><label>Access Key ID</label><input class="inp ltr" type="password" data-s="r2Key" placeholder="${s.r2KeySet ? 'השאירו ריק כדי לא לשנות' : ''}" autocomplete="off"></div>
+        <div class="fl"><label>Secret Access Key</label><input class="inp ltr" type="password" data-s="r2Secret" placeholder="${s.r2KeySet ? 'השאירו ריק כדי לא לשנות' : ''}" autocomplete="off"></div></div>
+      <div class="frow one"><div class="fl"><label>Public URL</label><input class="inp ltr" data-s="r2Public" value="${esc(s.r2Public || '')}" placeholder="https://pub-....r2.dev"></div></div>
     </div>
     <div class="fsec"><h4>תמונה בקישור בוואטסאפ (חיבור ל-GitHub)</h4>
       <p class="finfo" style="margin-top:0">כשהחיבור פעיל, לכל גלריה נוצר דף קטן ב-GitHub, וכשתשלחו קישור בוואטסאפ תופיע תמונת השער עם שם הגלריה. ${s.ghOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
