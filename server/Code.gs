@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-09.4';
+const CODE_VERSION = '2026-12-09.5';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -301,7 +301,7 @@ function adminGetData(t, siteUrl) {
       allowComments: !!d.allowComments, selectionLimit: Number(d.selectionLimit) || 0,
       watermark: d.watermark || '', lang: d.lang || 'he', coverId: d.coverId || '', coverPos: d.coverPos || '50% 50%',
       message: d.message || '', notes: d.notes || '', createdAt: d.createdAt || '', shareUrl: shareUrl_(g),
-      storage: isR2_(g) ? 'r2' : 'drive', deleteAt: d.deleteAt || '', purged: d.purged || '', extended: d.extended || '', count: d.count || 0, pfOffer: d.pfOffer || '',
+      storage: isR2_(g) ? 'r2' : 'drive', deleteAt: d.deleteAt || '', purged: d.purged || '', extended: d.extended || '', count: d.count || 0, pfOffer: d.pfOffer || '', secOrder: d.secOrder || [],
       views: stats.views || 0, downloads: stats.downloads || 0,
       visitors: vv.length,
       favorites: vv.reduce((a, v) => a + (v.data.favs || []).length, 0),
@@ -414,6 +414,7 @@ function adminSaveGallery(t, g) {
     d.watermark = str_(g.watermark, 60);
     d.lang = g.lang === 'en' ? 'en' : 'he';
     d.message = str_(g.message, 3000);
+    d.secOrder = (Array.isArray(g.secOrder) ? g.secOrder : []).slice(0, 60).map(x => str_(x, 200)).filter(Boolean);
     d.notes = str_(g.notes, 3000);
     d.coverPos = /^\d{1,3}% \d{1,3}%$/.test(String(g.coverPos || '')) ? g.coverPos : '50% 50%';
     d.coverId = parseId_(g.coverId) || '';
@@ -999,7 +1000,13 @@ function r2Tree_(g, fresh) {
 }
 
 /** עץ התמונות של גלריה – Drive או R2 */
-function treeOf_(g, fresh) { return isR2_(g) ? r2Tree_(g, fresh) : listTree_(g.folderId, fresh); }
+function treeOf_(g, fresh) {
+  const tree = isR2_(g) ? r2Tree_(g, fresh) : listTree_(g.folderId, fresh);
+  const ord = (g.data && g.data.secOrder) || [];
+  if (!ord.length) return tree;
+  const pos = t => { if (!t) return -1; const i = ord.indexOf(t); return i < 0 ? 1e6 : i; };
+  return tree.map((s, i) => ({ s: s, i: i })).sort((a, b) => pos(a.s.title) - pos(b.s.title) || a.i - b.i).map(o => o.s);
+}
 
 function r2Dates_(d) {
   const created = new Date(d.createdAt || Date.now());

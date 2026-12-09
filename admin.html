@@ -261,6 +261,9 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .rml button{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;background:none;border:0;border-bottom:1px solid var(--line,#eee);text-align:start;font:inherit;cursor:pointer;color:inherit}
 .rml button:last-child{border-bottom:0}
 .rml button:active,.rml button:hover{background:#f6f5f2}
+.secrow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line,#eee)}
+.secrow:last-child{border-bottom:0}
+.secrow .sn{width:22px;color:#999;font-size:13px}
 .rml svg{width:18px;height:18px;flex:none;opacity:.6}
 </style>
 </head>
@@ -1361,7 +1364,7 @@ let ED = null;
 function openEditor(g) {
   const isNew = !g;
   ED = Object.assign({ id:'', folderId:'', title:'', client:'', clientEmail:'', date: today(), slug:'', password:'', expires:'',
-    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'',
+    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'', secOrder: [],
     storage: DATA.settings.r2On ? 'r2' : 'drive' }, g || {});
   ED._slugTouched = !isNew; ED._files = null;
   const S2 = DATA.settings, isR2 = () => ED.storage === 'r2';
@@ -1409,6 +1412,7 @@ function openEditor(g) {
       <div class="covers" id="e-covers"><span class="finfo">בחרו תיקייה כדי לבחור תמונת שער</span></div>
       <div id="e-focal"></div>
     </div>
+    <div class="fsec" id="sec-order" style="display:none"><h4>סדר הפרקים</h4><div class="finfo" style="margin-top:0">כך הפרקים יופיעו בגלריה. לוחצים על החצים כדי להזיז.</div><div id="e-secs"></div></div>
     <div class="fsec"><h4>טקסטים</h4>
       <div class="frow one"><div class="fl"><label>הודעת פתיחה ללקוח (מופיעה מתחת לשער)</label><textarea class="inp" data-k="message" placeholder="תודה שבחרתם בי לתעד את היום המיוחד שלכם…">${esc(ED.message)}</textarea></div></div>
       <div class="frow one"><div class="fl"><label>הערות פנימיות (רק אתה רואה)</label><textarea class="inp" data-k="notes" style="min-height:60px">${esc(ED.notes)}</textarea></div></div>
@@ -1511,7 +1515,7 @@ function openEditor(g) {
   if (!isR2()) loadFolders();
 
   $('#e-save').onclick = async () => {
-    const data = { id: ED.id, folderId: ED.folderId, coverId: ED.coverId, coverPos: ED.coverPos, storage: ED.storage };
+    const data = { id: ED.id, folderId: ED.folderId, coverId: ED.coverId, coverPos: ED.coverPos, storage: ED.storage, secOrder: ED.secOrder || [] };
     $$('[data-k]', m).forEach(i => { data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
     if (!isR2() && !data.folderId) return toast('בחרו תיקייה לגלריה', true);
     if (isR2() && isNew && !ED._mac && !(ED._files && groupFiles(ED._files).ok.length)) return toast('בחרו תיקייה או קבצים להעלאה', true);
@@ -1549,11 +1553,13 @@ async function loadCovers(fresh) {
   box.innerHTML = '<span class="finfo">טוען תמונות…</span>';
   if (ED.storage === 'r2') {
     const man = await readManifest(ED);
-    const imgs = []; (man.sections || []).forEach(s => (s.items || []).forEach(i => imgs.push(i)));
+    const secs = orderSecs((man.sections || []).filter(s => (s.items || []).length), s => s.title);
+    renderSecs(secs.map(s => s.title));
+    const imgs = []; secs.forEach(s => (s.items || []).forEach(i => imgs.push(i)));
     if (!$('#e-covers')) return;
     if (!imgs.length) { box.innerHTML = '<span class="finfo">עוד אין תמונות בגלריה</span>'; renderFocal(); return; }
     if (!ED.coverId || !imgs.some(i => i.id === ED.coverId)) { ED.coverId = imgs[0].id; ED.coverPos = '50% 50%'; }
-    box.innerHTML = imgs.slice(0, 400).map(i => `<button type="button" data-id="${esc(i.id)}" class="${i.id === ED.coverId ? 'on' : ''}" title="${esc(i.n)}">${imgTag(i.id, 240)}</button>`).join('');
+    box.innerHTML = imgs.map(i => `<button type="button" data-id="${esc(i.id)}" class="${i.id === ED.coverId ? 'on' : ''}" title="${esc(i.n)}">${imgTag(i.id, 240)}</button>`).join('');
     $$('button', box).forEach(b => b.onclick = () => {
       if (ED.coverId !== b.dataset.id) { ED.coverId = b.dataset.id; ED.coverPos = '50% 50%'; }
       $$('button', box).forEach(x => x.classList.toggle('on', x === b));
@@ -1567,6 +1573,7 @@ async function loadCovers(fresh) {
     if (!$('#e-covers')) return;
     info.innerHTML = `${r.count} קבצים${r.sections.length ? ` ב־${r.sections.length} תת־תיקיות (${r.sections.map(esc).join(', ')})` : ''} · <a href="${esc(r.url)}" target="_blank" rel="noopener">פתיחה בדרייב</a> · <a href="#" id="e-rf2">רענון</a>`;
     $('#e-rf2').onclick = e => { e.preventDefault(); loadCovers(true); };
+    renderSecs(orderSecs(r.sections || [], x => x));
     const imgs = r.items.filter(i => !i.v);
     if (!imgs.length) { box.innerHTML = '<span class="finfo">אין עדיין תמונות בתיקייה</span>'; ED.coverId = ''; renderFocal(); return; }
     if (!ED.coverId || !r.items.some(i => i.id === ED.coverId)) { ED.coverId = imgs[0].id; ED.coverPos = '50% 50%'; }
@@ -1578,6 +1585,26 @@ async function loadCovers(fresh) {
     });
     renderFocal();
   } catch (e) { box.innerHTML = `<span class="finfo">${esc(e.message)}</span>`; }
+}
+
+/* סדר הפרקים בגלריה */
+function orderSecs(list, title) {
+  const ord = ED.secOrder || [], pos = t => { if (!t) return -1; const i = ord.indexOf(t); return i < 0 ? 1e6 : i; };
+  return list.map((x, i) => ({ x, i })).sort((a, b) => pos(title(a.x)) - pos(title(b.x)) || a.i - b.i).map(o => o.x);
+}
+function renderSecs(titles) {
+  const box = $('#e-secs'), sec = $('#sec-order'); if (!box) return;
+  titles = titles.filter(Boolean);
+  sec.style.display = titles.length > 1 ? '' : 'none';
+  if (titles.length < 2) return;
+  box.innerHTML = '<div class="rml" style="margin-top:8px">' + titles.map((t, i) => `<div class="secrow"><span class="sn">${i + 1}</span><span style="flex:1">${esc(t)}</span>
+    <button type="button" class="btn ghost sm" data-mv="${i}" data-d="-1" ${i ? '' : 'disabled'}>↑</button><button type="button" class="btn ghost sm" data-mv="${i}" data-d="1" ${i < titles.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('') + '</div>';
+  $$('[data-mv]', box).forEach(b => b.onclick = () => {
+    const i = +b.dataset.mv, j = i + +b.dataset.d, t = titles.slice();
+    [t[i], t[j]] = [t[j], t[i]];
+    ED.secOrder = t;
+    renderSecs(t);
+  });
 }
 
 /* בחירת נקודת המרכז של תמונת השער */
