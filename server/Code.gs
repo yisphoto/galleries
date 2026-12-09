@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-09.3';
+const CODE_VERSION = '2026-12-09.4';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -56,7 +56,7 @@ function doPost(e) {
     getSettings, getGallery, unlockGallery, getVisitorData, toggleFavorite, submitSelection, addComment, logDownload,
     getFileData, addReview, requestExtension,
     adminR2Presign, adminR2Done, adminUpReport, adminUpList, adminUpCmd, adminPairDevice, adminDevices, adminRevokeDevice, deviceHello,
-    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo,
+    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone,
     adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushDrop,
     adminLogin, adminGetReviews, adminDeleteReview, adminPublishAll, adminGetData, adminListFolders, adminCreateFolder, adminFolderFromLink, adminFolderPhotos,
     adminSaveGallery, adminSetStatus, adminDeleteGallery, adminGetSelections, adminRefresh, adminSaveSettings,
@@ -1271,6 +1271,56 @@ function adminSelfUpdate(t) {
   if (!src) throw new Error('לא הצלחתי לקרוא את הקוד מ-GitHub');
   try { new Function(src); } catch (e) { if (e instanceof SyntaxError) throw new Error('יש שגיאה בקוד שב-GitHub, השרת ממשיך עם הגרסה הקודמת: ' + e.message); }
   return { ok: true, from: CODE_VERSION, to: verOf_(src) };
+}
+
+/* ════════════════════ שליטה במק מרחוק (מהטלפון) ════════════════════ */
+// הטלפון משאיר בקשה (דפדוף בתיקיות / סריקה / התחלת העלאה), המעלה במק אוסף אותה כל כמה שניות ומחזיר תשובה
+const RM_OPS = { ls: 1, scan: 1, add: 1 };
+function devOf_(t) {
+  admin_(t);
+  const p = String(t).split('.');
+  if (p[0] !== 'd' || !devices_()[p[1]]) throw new Error('auth');
+  return p[1];
+}
+function adminRemoteDevices(t) {
+  admin_(t);
+  const d = devices_(), c = CacheService.getScriptCache();
+  const seen = c.getAll(Object.keys(d).map(id => 'rm_seen_' + id));
+  return { devices: Object.keys(d).map(id => ({ id: id, name: d[id].name, online: Date.now() - Number(seen['rm_seen_' + id] || 0) < 60000 })) };
+}
+function adminRemote(t, dev, op, args) {
+  admin_(t);
+  if (!String(t || '').startsWith('a.')) throw new Error('auth');
+  dev = cleanId_(dev);
+  if (!devices_()[dev]) throw new Error('המחשב לא נמצא');
+  if (!RM_OPS[op]) throw new Error('bad op');
+  const id = randomId_(12), c = CacheService.getScriptCache();
+  withLock_(() => {
+    let q = []; try { q = JSON.parse(c.get('rm_q_' + dev) || '[]'); } catch (e) {}
+    q.push({ id: id, op: op, args: args || {}, ts: Date.now() });
+    c.put('rm_q_' + dev, JSON.stringify(q.slice(-20)), 600);
+  });
+  return { id: id };
+}
+function adminRemoteResult(t, id) {
+  admin_(t);
+  const v = CacheService.getScriptCache().get('rm_r_' + cleanId_(id));
+  return v ? JSON.parse(v) : { pending: true };
+}
+function remotePull(t) {
+  const dev = devOf_(t), c = CacheService.getScriptCache();
+  c.put('rm_seen_' + dev, String(Date.now()), 300);
+  if (!c.get('rm_q_' + dev)) return { reqs: [] };
+  let q = [];
+  withLock_(() => { try { q = JSON.parse(c.get('rm_q_' + dev) || '[]'); } catch (e) {} c.remove('rm_q_' + dev); });
+  return { reqs: q.filter(r => Date.now() - r.ts < 120000) };
+}
+function remoteDone(t, id, result) {
+  devOf_(t);
+  let s = JSON.stringify(result || {});
+  if (s.length > 95000) s = JSON.stringify({ error: 'התשובה גדולה מדי' });
+  CacheService.getScriptCache().put('rm_r_' + cleanId_(id), s, 600);
+  return { ok: true };
 }
 
 /* ════════════════════ התראות (Web Push) ════════════════════ */

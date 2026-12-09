@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -482,6 +482,55 @@ async function pushLoop() {
   } catch (e) { if (!isNetErr(e)) log('pushPull', e.message); }
 }
 
+/* ───── שליטה מרחוק: הטלפון מבקש דרך השרת, המק עונה ───── */
+async function remoteLs(p) {
+  const home = os.homedir();
+  if (!p) {
+    const roots = [['בית', home], ['שולחן העבודה', path.join(home, 'Desktop')], ['תמונות', path.join(home, 'Pictures')], ['הורדות', path.join(home, 'Downloads')], ['מסמכים', path.join(home, 'Documents')]];
+    try { for (const v of await fsp.readdir('/Volumes')) if (!v.startsWith('.') && v !== 'Macintosh HD') roots.push(['כונן: ' + v, path.join('/Volumes', v)]); } catch (e) {}
+    return { path: '', name: 'המק', parent: null, dirs: roots.filter(r => fs.existsSync(r[1])).map(r => ({ name: r[0], path: r[1] })), images: 0 };
+  }
+  p = path.resolve(String(p));
+  const ents = await fsp.readdir(p, { withFileTypes: true });
+  const dirs = [], imgs = [];
+  for (const e of ents) {
+    if (e.name.startsWith('.')) continue;
+    if (e.isDirectory()) dirs.push({ name: e.name, path: path.join(p, e.name) });
+    else if (IMG_RX.test(e.name)) imgs.push(e.name);
+  }
+  dirs.sort((a, b) => natCmp(a.name, b.name));
+  const parent = path.dirname(p) === p ? '' : path.dirname(p);
+  return { path: p, name: path.basename(p) || p, parent, dirs: dirs.slice(0, 500), more: Math.max(0, dirs.length - 500), images: imgs.length };
+}
+async function remoteHandle(r) {
+  const a = r.args || {};
+  if (r.op === 'ls') return remoteLs(a.path);
+  if (r.op === 'scan') {
+    const files = await scanFolder(String(a.path));
+    const secs = [...new Set(files.map(f => f.sec).filter(Boolean))];
+    return { path: String(a.path), name: path.basename(String(a.path)), count: files.length, bytes: files.reduce((x, f) => x + f.size, 0), sections: secs };
+  }
+  if (r.op === 'add') return addJob({ galleryId: a.galleryId, title: a.title, path: a.path });
+  throw new Error('bad op');
+}
+let rmFast = 0;
+async function remoteLoop() {
+  if (CFG.token) {
+    try {
+      const { reqs } = await api('remotePull');
+      for (const r of reqs) {
+        rmFast = Date.now() + 180000;
+        let out;
+        try { out = { ok: true, data: await remoteHandle(r) }; }
+        catch (e) { out = { error: /EPERM|EACCES/.test(e.message) ? 'אין הרשאה לתיקייה הזו במק ("גישה מלאה לדיסק")' : /ENOENT/.test(e.message) ? 'התיקייה לא נמצאה' : e.message }; }
+        log('remote', r.op, out.error || 'ok');
+        await api('remoteDone', r.id, out).catch(e => log('remoteDone', e.message));
+      }
+    } catch (e) { if (!isNetErr(e)) log('remotePull', e.message); }
+  }
+  setTimeout(remoteLoop, Date.now() < rmFast ? 1500 : 12000).unref();
+}
+
 /* ───── עדכון עצמי ───── */
 const vnum = v => String(v).split('.').map(n => +n || 0).reduce((a, n) => a * 1000 + n, 0);
 async function selfUpdate() {
@@ -518,13 +567,14 @@ async function main() {
       catch (e) { log('hello', e.message); if (e.server && /auth/.test(e.message)) { log('device token rejected'); break; } await sleep(Math.min(60000, 5000 * a)); }
     }
   }
-  setInterval(selfUpdate, 6 * 3600e3).unref(); setTimeout(selfUpdate, 60e3).unref();
+  setInterval(selfUpdate, 1800e3).unref(); setTimeout(selfUpdate, 60e3).unref();
   if (CFG.token) {
     api('pushSetup', vapidKeys().pub).catch(e => log('pushSetup', e.message));
     setInterval(pushLoop, 20000).unref(); setTimeout(pushLoop, 5000).unref();
+    setTimeout(remoteLoop, 3000);
   }
   loop();
 }
 process.on('unhandledRejection', e => log('unhandled', e));
 if (require.main === module) main();
-module.exports = { scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };
+module.exports = { remoteLs, remoteHandle, scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };

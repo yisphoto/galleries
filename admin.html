@@ -255,6 +255,13 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 #toast.bad{background:var(--bad)}
 .shbox{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
 .shin{background:#fff;border-radius:14px;padding:20px;width:min(460px,100%);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.rmb{max-height:86vh;display:flex;flex-direction:column}
+.rmh{display:flex;align-items:center;gap:8px}
+.rml{overflow:auto;flex:1;min-height:80px;border:1px solid var(--line,#e5e5e5);border-radius:10px}
+.rml button{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;background:none;border:0;border-bottom:1px solid var(--line,#eee);text-align:start;font:inherit;cursor:pointer;color:inherit}
+.rml button:last-child{border-bottom:0}
+.rml button:active,.rml button:hover{background:#f6f5f2}
+.rml svg{width:18px;height:18px;flex:none;opacity:.6}
 </style>
 </head>
 <body>
@@ -371,8 +378,77 @@ async function macPick(files) {
 }
 const macSummary = r => `${esc(r.name)} · ${r.count} תמונות · ${fmtBytes(r.bytes)}${r.sections.length ? ` · ${r.sections.length} פרקים (${r.sections.map(esc).join(', ')})` : ''}`;
 async function macAdd(g, pick) {
+  if (pick.remote) {
+    toast('שולח למק…');
+    await remoteCall(pick.remote, 'add', { galleryId: g.id, title: g.title || g.slug, path: pick.path });
+    return toast(`ההעלאה התחילה ב${pick.devName} ✓ אפשר לעקוב בלשונית העלאות`);
+  }
   await local('/add', pick.files ? { galleryId: g.id, title: g.title || g.slug, files: pick.files } : { galleryId: g.id, title: g.title || g.slug, path: pick.path });
   toast('ההעלאה עברה למק וממשיכה ברקע. אפשר לסגור את הדפדפן ✓');
+}
+
+/* ───── המק בבית: דפדוף בתיקיות והעלאה מרחוק (דרך השרת) ───── */
+async function remoteCall(dev, op, args) {
+  const { id } = await call('adminRemote', dev, op, args || {});
+  const t0 = Date.now(), max = op === 'ls' ? 45000 : 150000;
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1500));
+    const r = await call('adminRemoteResult', id);
+    if (!r.pending) { if (r.error) throw new Error(r.error); return r.data; }
+    if (Date.now() - t0 > max) throw new Error('המק לא ענה. ודאו שהוא דלוק, ער ומחובר לאינטרנט');
+  }
+}
+function remoteBrowse() {
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.className = 'shbox';
+    box.innerHTML = '<div class="shin rmb"></div>';
+    document.body.appendChild(box);
+    const el = $('.rmb', box);
+    let dev = null, devName = '', cur = null, busy = false;
+    const done = v => { box.remove(); resolve(v); };
+    box.onclick = e => { if (e.target === box && !busy) done(null); };
+    const wait = msg => { el.innerHTML = `<div class="vname">${esc(devName || 'המק בבית')}</div><div style="text-align:center;padding:34px 0"><div class="spinner" style="margin:0 auto 12px"></div><div class="note">${esc(msg)}</div></div><button class="btn ghost sm" data-x="close">ביטול</button>`; $('[data-x=close]', el).onclick = () => done(null); };
+    const err = (e, retry) => { el.innerHTML = `<div class="vname">${esc(devName || 'המק בבית')}</div><p class="note" style="margin:14px 0">${esc(e.message || e)}</p><div class="inline" style="gap:8px">${retry ? '<button class="btn sm" data-x="retry">לנסות שוב</button>' : ''}<button class="btn ghost sm" data-x="close">סגירה</button></div>`; $('[data-x=close]', el).onclick = () => done(null); if (retry) $('[data-x=retry]', el).onclick = retry; };
+    const open = async p => {
+      busy = true; wait(cur ? 'פותח תיקייה…' : 'מתחבר למק… (עד 15 שניות)');
+      try { cur = await remoteCall(dev, 'ls', { path: p }); } catch (e) { busy = false; return err(e, () => open(p)); }
+      busy = false; draw();
+    };
+    const draw = () => {
+      el.innerHTML = `<div class="rmh">${cur.parent !== null ? `<button class="btn ghost sm" data-x="up">→ חזרה</button>` : ''}<div class="vname" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur.name)}</div><button class="btn ghost sm" data-x="close">✕</button></div>
+        ${cur.path ? `<div class="note ltr" style="font-size:12px;margin:2px 0 8px;word-break:break-all">${esc(cur.path)}</div>` : '<div class="note" style="margin:4px 0 8px">בחרו מאיפה להתחיל</div>'}
+        <div class="rml">${cur.dirs.map((d, i) => `<button data-d="${i}">${ic('folder')}<span>${esc(d.name)}</span></button>`).join('') || '<div class="note" style="padding:14px 4px">אין כאן תיקיות נוספות</div>'}${cur.more ? `<div class="note" style="padding:8px 4px">ועוד ${cur.more} תיקיות</div>` : ''}</div>
+        ${cur.path ? `<button class="btn pri" data-x="pick" style="width:100%;margin-top:12px">בחירת התיקייה הזו${cur.images ? ` · ${cur.images} תמונות` : ''}</button><div class="note" style="font-size:12px;margin-top:6px">כולל כל התיקיות שבתוכה – כל תת-תיקייה תהפוך לפרק בגלריה</div>` : ''}`;
+      $('[data-x=close]', el).onclick = () => done(null);
+      if ($('[data-x=up]', el)) $('[data-x=up]', el).onclick = () => open(cur.parent || '');
+      $$('[data-d]', el).forEach(b => b.onclick = () => open(cur.dirs[+b.dataset.d].path));
+      if ($('[data-x=pick]', el)) $('[data-x=pick]', el).onclick = async () => {
+        busy = true; wait('סופר את התמונות בתיקייה…');
+        try {
+          const r = await remoteCall(dev, 'scan', { path: cur.path });
+          busy = false;
+          if (!r.count) { toast('לא נמצאו תמונות JPG/PNG בתיקייה הזו', true); return draw(); }
+          done(Object.assign(r, { remote: dev, devName }));
+        } catch (e) { busy = false; err(e, draw); }
+      };
+    };
+    const choose = async () => {
+      busy = true; wait('בודק אילו מחשבים מחוברים…');
+      let list;
+      try { list = (await call('adminRemoteDevices')).devices; } catch (e) { busy = false; return err(e, choose); }
+      busy = false;
+      if (!list.length) return err(new Error('עוד לא הותקן המעלה על אף מק. מתקינים אותו מהמק עצמו: הגדרות ← העלאה ברקע מהמק'));
+      const pickDev = d => { dev = d.id; devName = d.name; open(''); };
+      if (list.length === 1 && list[0].online) return pickDev(list[0]);
+      el.innerHTML = `<div class="rmh"><div class="vname" style="flex:1">מאיזה מחשב?</div><button class="btn ghost sm" data-x="close">✕</button></div>
+        <div class="rml">${list.map((d, i) => `<button data-v="${i}">${ic('folder')}<span>${esc(d.name)}</span><small style="margin-inline-start:auto;color:${d.online ? 'var(--ok)' : '#999'}">${d.online ? '● מחובר' : 'לא מחובר כרגע'}</small></button>`).join('')}</div>
+        ${list.some(d => d.online) ? '' : '<p class="note" style="margin-top:10px">אף מחשב לא מחובר כרגע. אולי הוא כבוי או ישן. אפשר לנסות בכל זאת.</p>'}`;
+      $('[data-x=close]', el).onclick = () => done(null);
+      $$('[data-v]', el).forEach(b => b.onclick = () => pickDev(list[+b.dataset.v]));
+    };
+    choose();
+  });
 }
 
 /** קובץ התקנה אישי (עם טוקן המכשיר) – לחיצה כפולה במק מתקינה הכול */
@@ -1251,7 +1327,7 @@ function openMore(g) {
   const m = modal(esc(g.title || g.slug), `<div class="menu">
     <button data-m="open">${ic('ext')}פתיחת הגלריה</button>
     <button data-m="msg">${ic('msg')}העתקת הודעה ללקוח (קישור + סיסמה)</button>
-    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button><button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>${g.count ? `<button data-m="pick">${ic('image')}בחירת תמונות לתיק העבודות</button>` : ''}`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
+    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button>${!LOCAL ? `<button data-m="radd">${ic('folder')}הוספת תיקייה מהמק בבית</button>` : ''}<button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>${g.count ? `<button data-m="pick">${ic('image')}בחירת תמונות לתיק העבודות</button>` : ''}`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
     <button data-m="refresh">${ic('refresh')}רענון רשימת התמונות</button>
     <button data-m="archive">${ic('archive')}${archived ? 'החזרה מהארכיון' : 'העברה לארכיון (הגלריה תיסגר ללקוח)'}</button>
     <button data-m="del" class="red">${ic('trash')}מחיקת הגלריה</button></div>`);
@@ -1260,6 +1336,7 @@ function openMore(g) {
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
     if (k === 'pick') { closeModal(); return openPick(g); }
+    if (k === 'radd') { closeModal(); try { const r = await remoteBrowse(); if (r) await macAdd(g, r); } catch (e) { fail(e); } return; }
     if (k === 'add' || k === 'addf') {
       closeModal();
       const single = k === 'addf';
@@ -1296,6 +1373,7 @@ function openEditor(g) {
     </div></div>` : ''}
     <div class="fsec" id="sec-r2"><h4>תמונות</h4>
       ${LOCAL ? `<div class="pickrow" style="margin-bottom:8px"><button type="button" class="btn pri" id="r2-mac">${ic('folder')}${isNew ? 'בחירת תיקייה מהמק' : 'הוספת תיקייה מהמק'}</button><button type="button" class="btn ghost" id="r2-macf">${ic('plus')}${isNew ? 'בחירת תמונות מהמק' : 'הוספת תמונות מהמק'}</button><span class="macok">✓ מעלה ברקע</span></div>` : ''}
+      ${!LOCAL ? `<div class="pickrow" style="margin-bottom:8px"><button type="button" class="btn pri" id="r2-rmac">${ic('folder')}${isNew ? 'בחירת תיקייה מהמק בבית' : 'הוספת תיקייה מהמק בבית'}</button></div>` : ''}
       <div class="pickrow"><button type="button" class="btn ghost" id="r2-dir">${ic('folder')}${isNew ? 'בחירת תיקייה' : 'הוספת תיקייה'}${LOCAL ? ' (מהדפדפן)' : ''}</button><button type="button" class="btn ghost" id="r2-files">${ic('plus')}${isNew ? 'בחירת קבצים' : 'הוספת קבצים'}</button></div>
       <div class="finfo" id="r2-sum">${isNew ? 'תת-תיקיות בתוך התיקייה יהפכו לפרקים בגלריה. ההעלאה מתחילה אחרי שלוחצים על "יצירת הגלריה".' : `${ED.count || 0} תמונות בגלריה. אפשר להוסיף עוד – תמונות שכבר עלו ידולגו.`}</div>
     </div>
@@ -1381,6 +1459,15 @@ function openEditor(g) {
     } catch (e) { fail(e); }
   };
   if ($('#r2-mac')) { $('#r2-mac').onclick = () => macPickUi(false); $('#r2-macf').onclick = () => macPickUi(true); }
+  if ($('#r2-rmac')) $('#r2-rmac').onclick = async () => {
+    try {
+      const r = await remoteBrowse();
+      if (!r) return;
+      ED._mac = r; ED._files = null;
+      $('#r2-sum').innerHTML = macSummary(r) + `<br>ההעלאה תרוץ ברקע ב${esc(r.devName)} – הוא צריך להישאר דלוק ומחובר.`;
+      const ti = $('[data-k=title]', m); if (ti && !ti.value) { ti.value = r.name; ti.dispatchEvent(new Event('input')); }
+    } catch (e) { fail(e); }
+  };
   $('#r2-files').onclick = () => pick(false);
 
   const sel = $('#e-folder');
