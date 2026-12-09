@@ -322,7 +322,7 @@ const copy = (t, msg) => copyText(t).then(ok => toast(ok ? (msg || 'הועתק')
 
 // כל פנייה לשרת מוגבלת בזמן, כדי שהדף לא ייתקע על עיגול מסתובב
 async function api(fn, ...args) {
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), /Pf(Blob|Commit)|R2Done|SaveGallery|DeleteGallery|SaveSettings/.test(fn) ? 180000 : 45000);
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), /Pf(Blob|Commit)|R2Done|SaveGallery|DeleteGallery|SaveSettings|SelfUpdate/.test(fn) ? 180000 : 45000);
   let r, txt;
   try {
     r = await fetch(CFG.API_URL, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: JSON.stringify({ fn, args }), redirect:'follow', signal: ctl.signal });
@@ -1671,6 +1671,10 @@ function openSettings() {
     <div class="fsec"><h4>התראות</h4>
       <div class="frow one">${f('notifyEmail', 'לאיזה מייל לשלוח הודעה כשלקוח שולח בחירה', DATA.accountEmail, 'ltr', 'ריק = ' + esc(DATA.accountEmail))}</div>
     </div>
+    <div class="fsec"><h4>עדכון שרת</h4>
+      <p class="finfo" style="margin-top:0" id="st-ver">בודק גרסה…</p>
+      <div class="pickrow"><button type="button" class="btn ghost sm" id="st-upd">${ic('refresh')}עדכון שרת מ-GitHub</button></div>
+    </div>
     <div class="fsec"><h4>מתקדם</h4>
       <div class="frow"><div class="fl"><label>התיקייה הראשית בדרייב</label><input class="inp ltr" data-s="rootFolder" value="${esc(DATA.rootUrl)}"><div class="hint">אפשר להחליף לתיקייה קיימת שלך</div></div>
         <div class="fl"><label>סיסמת ניהול חדשה</label><input class="inp ltr" type="password" data-s="newPassword" placeholder="השאירו ריק כדי לא לשנות" autocomplete="new-password"></div></div>
@@ -1690,6 +1694,17 @@ function openSettings() {
   $('#st-logo').oninput = lp; lp();
   $('#st-mac').onclick = downloadInstaller;
   $('#st-push').onclick = enablePush;
+  const verInfo = () => call('adminServerInfo').then(r => {
+    const el = $('#st-ver'); if (!el) return;
+    el.innerHTML = `גרסת השרת: <b class="ltr">${esc(r.version)}</b>` + (r.latest && r.latest !== r.version ? ` · ב-GitHub יש גרסה חדשה: <b class="ltr">${esc(r.latest)}</b>` : r.latest ? ' · <b style="color:var(--ok)">✓ מעודכן</b>' : '');
+  }).catch(() => { const el = $('#st-ver'); if (el) el.textContent = 'השרת עוד לא תומך בעדכון אוטומטי'; });
+  verInfo();
+  $('#st-upd').onclick = async () => {
+    const b = $('#st-upd'); b.disabled = true; b.lastChild.textContent = 'מעדכן…';
+    try { const r = await call('adminSelfUpdate'); toast(`השרת עודכן לגרסה ${r.to} ✓`); setTimeout(verInfo, 4000); }
+    catch (e) { fail(e); }
+    b.disabled = false; b.lastChild.textContent = 'עדכון שרת מ-GitHub';
+  };
   $('#st-pusht').onclick = async () => { try { await call('adminPushTest'); toast('נשלחה. אמורה להגיע תוך חצי דקה (דרך המעלה במק)'); } catch (e) { fail(e); } };
   const drawDevs = () => call('adminDevices').then(r => {
     const box = $('#st-devs'); if (!box) return;

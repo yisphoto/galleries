@@ -6,7 +6,7 @@
 - `admin.html`: ממשק הניהול שלך
 - `config.js`: כאן מדביקים את כתובת ה־Web app מ־Google Apps Script
 
-הקוד של צד השרת (`Code.gs`) לא נמצא כאן. הוא יושב ב־Google Apps Script, בחשבון הגוגל שלך.
+- `server/Code.gs`, `server/appsscript.json`: עותק של קוד השרת (בלי הסיסמה). השרת עצמו יושב ב־Google Apps Script, ומתעדכן מכאן בלחיצה על "עדכון שרת" בהגדרות.
 
 ## עדכון קוד השרת
 אחרי כל שינוי ב־`Code.gs`: **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**.
