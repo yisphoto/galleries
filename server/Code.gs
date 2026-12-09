@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-09.2';
+const CODE_VERSION = '2026-12-09.3';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -45,11 +45,13 @@ function setup() {
 /* ════════════════════ נקודת החיבור לאתר (GitHub Pages) ════════════════════ */
 
 function doGet() {
+  const R = remote_(); if (R) return R.doGet();
   return json_({ ok: true, service: 'galleries-api' });
 }
 
 /** האתר ב־GitHub שולח לכאן בקשות בפורמט {fn, args} */
 function doPost(e) {
+  const R = remote_(); if (R) return R.doPost(e);
   const API = {
     getSettings, getGallery, unlockGallery, getVisitorData, toggleFavorite, submitSelection, addComment, logDownload,
     getFileData, addReview, requestExtension,
@@ -1080,6 +1082,7 @@ function requestExtension(slug, name) {
 
 /* ---- ניקוי יומי: מוחק מ-Cloudflare גלריות שעבר עליהן חודש ---- */
 function dailyCleanup() {
+  const R = remote_(); if (R) return R.dailyCleanup();
   const c = r2Cfg_();
   if (!c.on) return;
   const now = Date.now(), done = [];
@@ -1200,67 +1203,74 @@ function adminPfMark(t, id, how) {
   });
 }
 
-/* ════════════════════ עדכון עצמי של השרת מ-GitHub ════════════════════ */
-// הקוד העדכני יושב ב-GitHub בקובץ server/Code.gs (בלי הסיסמה). לחיצה על "עדכון שרת" בהגדרות:
-// מושכת אותו, משאירה את שורת הסיסמה הקיימת, בודקת שאין שגיאות, ומפרסמת גרסה חדשה של ה-Web app.
-const SELF_SRC_PATH = 'server/Code.gs', SELF_MANIFEST_PATH = 'server/appsscript.json';
+/* ════════════════════ עדכון אוטומטי של השרת מ-GitHub ════════════════════ */
+// הקוד העדכני יושב ב-GitHub בקובץ server/Code.gs (בלי הסיסמה). השרת בודק אותו כל כמה דקות,
+// ואם יש שם גרסה חדשה יותר – מריץ אותה במקום הקוד שמודבק כאן. אם משהו נכשל – ממשיך עם הקוד המודבק.
+const SELF_SRC_PATH = 'server/Code.gs', SELF_CHECK_SEC = 300, SELF_CHUNK = 40000;
+var __REMOTE;
 
 function ghRaw_(path) {
-  const h = { Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' };
-  const tok = props_().getProperty('GH_TOKEN'); if (tok) h.Authorization = 'Bearer ' + tok;
-  const r = UrlFetchApp.fetch(ghPath_(path) + '?t=' + Date.now(), { headers: h, muteHttpExceptions: true });
+  const tok = props_().getProperty('GH_TOKEN');
+  const r = tok
+    ? UrlFetchApp.fetch(ghPath_(path), { headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' }, muteHttpExceptions: true })
+    : UrlFetchApp.fetch('https://raw.githubusercontent.com/' + ghRepo_() + '/main/' + path + '?t=' + Date.now(), { muteHttpExceptions: true });
   if (r.getResponseCode() === 404) return null;
   if (r.getResponseCode() >= 300) throw new Error('GitHub ' + r.getResponseCode());
   return r.getContentText();
 }
-function gasApi_(method, path, body) {
-  const r = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId() + path, {
-    method: method, contentType: 'application/json', payload: body ? JSON.stringify(body) : undefined,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-  const code = r.getResponseCode(), txt = r.getContentText();
-  if (code >= 300) {
-    let msg = txt; try { msg = JSON.parse(txt).error.message; } catch (e) {}
-    if (/usersettings/.test(msg)) throw new Error('צריך להדליק את Google Apps Script API בכתובת script.google.com/home/usersettings ולנסות שוב');
-    if (/insufficient|scope/i.test(msg)) throw new Error('חסרה הרשאה: צריך להחליף את appsscript.json ולהריץ setup פעם אחת מהעורך');
-    throw new Error('Apps Script ' + code + ': ' + String(msg).slice(0, 300));
+const verOf_ = src => ((src || '').match(/const CODE_VERSION = '([^']+)'/) || [])[1] || '';
+
+function remoteSrc_(force) {
+  const c = CacheService.getScriptCache();
+  if (force || !c.get('rs_chk')) {
+    try {
+      const src = ghRaw_(SELF_SRC_PATH);
+      if (src && /function doPost\(/.test(src) && verOf_(src)) {
+        const parts = {}, n = Math.ceil(src.length / SELF_CHUNK);
+        for (let i = 0; i < n; i++) parts['rs_' + i] = src.slice(i * SELF_CHUNK, (i + 1) * SELF_CHUNK);
+        parts.rs_n = String(n);
+        c.putAll(parts, 21600);
+      }
+    } catch (e) {}
+    c.put('rs_chk', '1', SELF_CHECK_SEC);
   }
-  return txt ? JSON.parse(txt) : {};
+  const n = Number(c.get('rs_n') || 0);
+  if (!n) return '';
+  const keys = []; for (let i = 0; i < n; i++) keys.push('rs_' + i);
+  const got = c.getAll(keys);
+  if (keys.some(k => got[k] == null)) return '';
+  return keys.map(k => got[k]).join('');
+}
+
+function remote_(force) {
+  if (globalThis.__IN_REMOTE) return null;           // אנחנו כבר בתוך הקוד מ-GitHub
+  if (__REMOTE !== undefined && !force) return __REMOTE;
+  __REMOTE = null;
+  try {
+    let src = remoteSrc_(force);
+    if (!src || !(verOf_(src) > CODE_VERSION)) return null;
+    src = src.replace(/^const ADMIN_PASSWORD = .*$/m, () => 'const ADMIN_PASSWORD = ' + JSON.stringify(ADMIN_PASSWORD) + ';');
+    const mod = new Function(src + '\n;return { doPost: doPost, doGet: doGet, dailyCleanup: dailyCleanup };')();
+    const wrap = fn => function () { globalThis.__IN_REMOTE = true; try { return fn.apply(null, arguments); } finally { globalThis.__IN_REMOTE = false; } };
+    __REMOTE = { doPost: wrap(mod.doPost), doGet: wrap(mod.doGet), dailyCleanup: wrap(mod.dailyCleanup) };
+  } catch (e) { console.error('remote code failed: ' + e); __REMOTE = null; }
+  return __REMOTE;
 }
 
 function adminServerInfo(t) {
   admin_(t);
   let latest = '';
-  try { const src = ghRaw_(SELF_SRC_PATH); const m = src && src.match(/const CODE_VERSION = '([^']+)'/); latest = m ? m[1] : ''; } catch (e) {}
+  try { latest = verOf_(remoteSrc_(false)); } catch (e) {}
   return { version: CODE_VERSION, latest: latest };
 }
 
+// הכפתור "עדכון שרת": מושך עכשיו (בלי לחכות 5 דקות). הבקשה הבאה כבר תרוץ על הקוד החדש
 function adminSelfUpdate(t) {
   admin_(t);
-  if (!ghRepo_()) throw new Error('לא ידוע מה ה-repo ב-GitHub');
-  let src = ghRaw_(SELF_SRC_PATH);
-  if (!src) throw new Error('לא נמצא ' + SELF_SRC_PATH + ' ב-GitHub');
-  if (!/function doPost\(/.test(src) || !/function adminSelfUpdate\(/.test(src)) throw new Error('הקובץ ב-GitHub לא נראה תקין, לא עודכן');
-  const ver = (src.match(/const CODE_VERSION = '([^']+)'/) || [])[1] || '?';
-  src = src.replace(/^const ADMIN_PASSWORD = .*$/m, () => 'const ADMIN_PASSWORD = ' + JSON.stringify(ADMIN_PASSWORD) + ';');
-  try { new Function(src); } catch (e) { if (e instanceof SyntaxError) throw new Error('יש שגיאה בקוד החדש, לא עודכן: ' + e.message); }
-  const manifest = ghRaw_(SELF_MANIFEST_PATH);
-  if (manifest) JSON.parse(manifest);
-  return withLock_(() => {
-    const cur = gasApi_('get', '/content');
-    const files = (cur.files || []).map(f => ({ name: f.name, type: f.type, source: f.source }));
-    const code = files.find(f => f.type === 'SERVER_JS' && f.name === 'Code') || files.find(f => f.type === 'SERVER_JS' && /function doPost\(/.test(f.source));
-    if (!code) throw new Error('לא מצאתי את Code.gs בפרויקט');
-    code.source = src;
-    if (manifest) { const mf = files.find(f => f.type === 'JSON'); if (mf) mf.source = manifest; }
-    gasApi_('put', '/content', { files: files });
-    const v = gasApi_('post', '/versions', { description: 'עדכון ' + ver });
-    const deps = (gasApi_('get', '/deployments').deployments || []).filter(d =>
-      d.deploymentConfig && d.deploymentConfig.versionNumber && (d.entryPoints || []).some(e => e.entryPointType === 'WEB_APP'));
-    if (!deps.length) throw new Error('לא נמצאה פריסה של Web app');
-    deps.forEach(d => gasApi_('put', '/deployments/' + d.deploymentId, { deploymentConfig: {
-      scriptId: ScriptApp.getScriptId(), versionNumber: v.versionNumber, manifestFileName: 'appsscript', description: 'עדכון ' + ver } }));
-    return { ok: true, from: CODE_VERSION, to: ver, versionNumber: v.versionNumber };
-  });
+  const src = remoteSrc_(true);
+  if (!src) throw new Error('לא הצלחתי לקרוא את הקוד מ-GitHub');
+  try { new Function(src); } catch (e) { if (e instanceof SyntaxError) throw new Error('יש שגיאה בקוד שב-GitHub, השרת ממשיך עם הגרסה הקודמת: ' + e.message); }
+  return { ok: true, from: CODE_VERSION, to: verOf_(src) };
 }
 
 /* ════════════════════ התראות (Web Push) ════════════════════ */
