@@ -61,6 +61,7 @@ svg{display:block}
 .tab:hover,.tab.on{color:var(--ink);border-color:#d8d8d8;background:var(--soft)}
 @media(max-width:700px){.ibtn .lbl{display:none}.ibtn{padding:0 10px}.bar-logo{display:none}}
 
+.subset-note{font-weight:600}
 .closes{display:flex;align-items:center;justify-content:center;gap:7px;margin:22px auto 0;padding:0 20px;font-size:13.5px;color:var(--muted);text-align:center}
 .closes svg{width:15px;height:15px;flex:none}
 .extnote{margin-top:14px;font-size:14px;color:var(--muted)}
@@ -215,6 +216,7 @@ html[lang=he] .cover .sub,html[lang=he] .btn-ghost{letter-spacing:.02em}
 const CFG = window.GALLERY_CONFIG || {};
 const SITE = location.origin + location.pathname.replace(/[^/]*$/, '');
 const SLUG = (new URLSearchParams(location.search).get('g') || '').trim();
+const SHARE = (new URLSearchParams(location.search).get('s') || '').replace(/[^a-z0-9]/g, '');
 let S = {};
 try { S = JSON.parse(localStorage.getItem('gsettings') || '{}') || {}; } catch (e) {}
 
@@ -233,6 +235,7 @@ const DICT = {
     empty:'עוד לא בחרת תמונות', emptySub:'לחצו על הלב שעל תמונה כדי להוסיף אותה למועדפים.',
     photos:'{n} תמונות', error:'משהו השתבש. נסו לרענן את הדף.', dlSection:'הורדת התיקייה',
     dlTitle:'הורדת התמונות', dlHelp:'התמונות יורדו באיכות מקורית, בקובץ ZIP אחד.', dlEverything:'כל התמונות',
+    subsetNote:'{n} תמונות שנבחרו מתוך הגלריה',
     closesOn:'הגלריה זמינה לצפייה ולהורדה עד {d}. כדאי להוריד את התמונות לפני כן.',
     extendSub:'הגלריה נסגרה, אבל אפשר לפתוח אותה שוב לעוד שבוע כדי לצפות ולהוריד את התמונות.', extendBtn:'פתיחה לעוד שבוע', extendDone:'הגלריה נפתחה עד {d} ✓',
     dlPhoneOnly:'הורדה של כל הגלריה אפשרית רק מהמחשב. בטלפון אפשר לשמור תמונה בודדת (נגיעה בתמונה ואז בכפתור ההורדה), או לסמן תמונות בלב ולשמור את המועדפים.',
@@ -256,6 +259,7 @@ const DICT = {
     empty:'No favorites yet', emptySub:'Tap the heart on a photo to add it to your favorites.',
     photos:'{n} photos', error:'Something went wrong. Please refresh the page.', dlSection:'Download folder',
     dlTitle:'Download photos', dlHelp:'Photos download in full resolution as one ZIP file.', dlEverything:'All photos',
+    subsetNote:'{n} selected photos from this gallery',
     closesOn:'This gallery is available until {d}. Please download your photos before then.',
     extendSub:'This gallery has closed, but you can reopen it for one more week to view and download your photos.', extendBtn:'Reopen for a week', extendDone:'Reopened until {d} ✓',
     dlPhoneOnly:'Downloading the whole gallery is available on a computer. On your phone you can save single photos (tap a photo, then the download button) or heart photos and save your favorites.',
@@ -393,9 +397,9 @@ async function init() {
   }
   st.token = store.get('gt_' + SLUG) || '';
   const viewKey = 'gv_' + SLUG;
-  const count = !sstore.get(viewKey);
+  const count = !SHARE && !sstore.get(viewKey);
   let r;
-  try { r = await api('getGallery', SLUG, st.token, count); }
+  try { r = await api('getGallery', SLUG, st.token, count, SHARE); }
   catch (e) { return showMsg(L.error, String(e && e.message || e)); }
   applySettings(r.settings);
   if (r.meta) { setLang(r.meta.lang); document.title = (r.meta.title || 'Gallery') + (S.studioName ? ' | ' + S.studioName : ''); }
@@ -404,6 +408,7 @@ async function init() {
     const m = { notfound:[L.notfound, L.notfoundSub], expired:[L.expired, L.contact], unavailable:[L.unavailable, L.contact] }[r.error] || [L.error, ''];
     return showMsg(m[0], m[1]);
   }
+  if (r.meta && r.meta.subset) { if (r.token) st.token = r.token; document.body.classList.add('subset'); }
   if (r.locked) return showLock(r.meta);
   if (count) sstore.set(viewKey, '1');
   start(r);
@@ -494,7 +499,7 @@ function render() {
       <button class="cover-down" data-enter aria-label="${esc(L.view)}">${ic('down')}</button>
     </header>
     <div class="bar" id="bar"></div>
-    ${m.message ? `<div class="intro">${esc(m.message)}</div>` : ''}
+    ${m.subset ? `<div class="intro subset-note">${esc(fmt(L.subsetNote, { n: m.subset.n }))}</div>` : m.message ? `<div class="intro">${esc(m.message)}</div>` : ''}
     ${m.storage === 'r2' && m.closes ? `<div class="closes">${ic('clock')}${esc(fmt(L.closesOn, { d: fmtDate(m.closes) }))}</div>` : ''}
     <main class="main" id="main"></main>
     <footer class="foot">${footerHtml()}</footer>`;
@@ -1014,7 +1019,7 @@ function downloadAll() {
 
 /* ───── share ───── */
 async function share() {
-  const url = (st.meta && st.meta.shareUrl) || SITE + '?g=' + encodeURIComponent(SLUG);
+  const url = SHARE ? location.href : (st.meta && st.meta.shareUrl) || SITE + '?g=' + encodeURIComponent(SLUG);
   if (navigator.share && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
     try { await navigator.share({ title: st.meta.title, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
   }
@@ -1212,7 +1217,7 @@ document.addEventListener('contextmenu', e => {
 
 /* ───── חלון המלצה ───── */
 function scheduleReview() {
-  if (CFG.REVIEWS === false || store.get('grev_done') || store.get('grev_skip_' + SLUG)) return;
+  if (SHARE || CFG.REVIEWS === false || store.get('grev_done') || store.get('grev_skip_' + SLUG)) return;
   setTimeout(tryReview, (+CFG.REVIEW_DELAY_SEC || 20) * 1000);
 }
 function tryReview() {

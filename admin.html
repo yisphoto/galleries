@@ -253,6 +253,8 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 #toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#171717;color:#fff;padding:12px 20px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.3s;z-index:80;max-width:90vw;text-align:center;line-height:1.5}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
+.shbox{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+.shin{background:#fff;border-radius:14px;padding:20px;width:min(460px,100%);box-shadow:0 20px 60px rgba(0,0,0,.25)}
 </style>
 </head>
 <body>
@@ -1547,7 +1549,7 @@ async function openSelections(g) {
   vis.forEach((v, i) => {
     html += `<div class="vis"><div class="vhead"><div><div class="vname">${esc(v.name || 'לקוח ללא שם')} ${v.submittedAt ? `<span class="tag ok">נשלח ${esc(fmtTime(v.submittedAt))}</span>` : '<span class="tag">טרם נשלח</span>'}</div>
         <div class="vmeta">${v.favs.length} תמונות${v.email ? ' · <span class="ltr">' + esc(v.email) + '</span>' : ''}</div></div>
-        <div class="inline"><button class="btn ghost sm" data-cp="${i}" data-mode="comma">העתקת שמות קבצים</button><button class="btn ghost sm" data-cp="${i}" data-mode="space" title="שמות ללא סיומת, מופרדים ברווח">ללא סיומת</button></div></div>
+        <div class="inline"><button class="btn sm" data-sh="${i}" title="קישור שמראה רק את התמונות שנבחרו – למשל לבית הדפוס">${ic('link')} קישור לתמונות האלה</button><button class="btn ghost sm" data-cp="${i}" data-mode="comma">העתקת שמות קבצים</button><button class="btn ghost sm" data-cp="${i}" data-mode="space" title="שמות ללא סיומת, מופרדים ברווח">ללא סיומת</button></div></div>
       ${v.note ? `<div class="vnote">${esc(v.note)}</div>` : ''}
       <div class="thumbs">${v.favs.map(f => `<figure>${imgTag(f.id, 240)}<figcaption>${esc(f.n)}</figcaption></figure>`).join('')}</div></div>`;
   });
@@ -1561,6 +1563,36 @@ async function openSelections(g) {
     const names = v.favs.map(f => b.dataset.mode === 'space' ? noExt(f.n) : f.n);
     copy(names.join(b.dataset.mode === 'space' ? ' ' : ', '), `${names.length} שמות קבצים הועתקו`);
   });
+  $$('[data-sh]', m).forEach(b => b.onclick = async () => {
+    const v = vis[+b.dataset.sh];
+    if (!v.favs.length) return toast('אין תמונות בבחירה הזו');
+    b.disabled = true;
+    try {
+      const r = await call('adminCreateShare', g.id, v.favs.map(f => f.id), v.name || '');
+      shareSubset(r, g, v);
+    } catch (e) { fail(e); }
+    b.disabled = false;
+  });
+}
+
+// חלון עם הקישור לבחירה – העתקה / וואטסאפ / פתיחה
+function shareSubset(r, g, v) {
+  const txt = `${g.title || 'הגלריה'} – ${r.n} תמונות${v.name ? ' (הבחירה של ' + v.name + ')' : ''}:\n${r.url}`;
+  const box = document.createElement('div');
+  box.className = 'shbox';
+  box.innerHTML = `<div class="shin"><div class="vname" style="margin-bottom:6px">קישור ל־${r.n} התמונות</div>
+    <div class="note" style="margin-bottom:10px">מי שמקבל את הקישור רואה ומוריד רק את התמונות האלה, בלי סיסמה.</div>
+    <input class="inp ltr" readonly value="${esc(r.url)}" style="width:100%;margin-bottom:12px">
+    <div class="inline" style="flex-wrap:wrap;gap:8px">
+      <button class="btn sm" data-x="copy">העתקת קישור</button>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">שליחה בוואטסאפ</a>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(r.url)}">פתיחה</a>
+      <button class="btn ghost sm" data-x="close">סגירה</button></div></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.onclick = e => { if (e.target === box) close(); };
+  $('[data-x=close]', box).onclick = close;
+  $('[data-x=copy]', box).onclick = () => { copy(r.url, 'הקישור הועתק'); };
 }
 
 /* ───── reviews ───── */
