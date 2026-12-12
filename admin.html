@@ -1489,6 +1489,14 @@ function openEditor(g) {
     } catch (e) { fail(e); }
   };
   if ($('#r2-mac')) { $('#r2-mac').onclick = () => macPickUi(false); $('#r2-macf').onclick = () => macPickUi(true); }
+  // מצב זיהוי הפנים מתעדכן לבד כל עוד החלון פתוח
+  if (ED.id && isR2()) (async function poll() {
+    await new Promise(r => setTimeout(r, 8000));
+    const el = $('#e-facest'); if (!el) return;
+    try { const r = await call('adminFacesState', ED.id); ED.facesState = r.facesState; el.textContent = facesText(ED);
+      const gg = DATA.galleries.find(x => x.id === ED.id); if (gg) gg.facesState = r.facesState; } catch (e) {}
+    poll();
+  })();
   if ($('#r2-rmac')) $('#r2-rmac').onclick = async () => {
     try {
       const r = await remoteBrowse();

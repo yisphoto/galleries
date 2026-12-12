@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-12.1';
+const CODE_VERSION = '2026-12-12.2';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -56,7 +56,7 @@ function doPost(e) {
     getSettings, getGallery, unlockGallery, getVisitorData, toggleFavorite, submitSelection, addComment, logDownload,
     getFileData, addReview, requestExtension,
     adminR2Presign, adminR2Done, adminUpReport, adminUpList, adminUpCmd, adminPairDevice, adminDevices, adminRevokeDevice, deviceHello,
-    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone, adminFacesStatus,
+    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone, adminFacesStatus, adminFacesState,
     adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushDrop,
     adminLogin, adminGetReviews, adminDeleteReview, adminPublishAll, adminGetData, adminListFolders, adminCreateFolder, adminFolderFromLink, adminFolderPhotos,
     adminSaveGallery, adminSetStatus, adminDeleteGallery, adminGetSelections, adminRefresh, adminSaveSettings,
@@ -1040,14 +1040,27 @@ function adminR2Presign(t, id, files, withManifest, withFaces) {
 function adminFacesStatus(t, id, stt) {
   admin_(t);
   stt = stt || {};
-  return withLock_(() => {
+  const res = withLock_(() => {
     const g = rows_(T_GAL).find(r => r.id === id);
     if (!g) throw new Error('הגלריה לא נמצאה');
     if (stt.on) g.data.facesOn = true;
+    const was = (g.data.facesState || {}).st;
     g.data.facesState = { st: str_(stt.st, 20), n: +stt.n || 0, total: +stt.total || 0, faces: +stt.faces || 0, people: +stt.people || 0, err: str_(stt.err, 300), at: new Date().toISOString() };
     writeRow_(T_GAL, { id: g.id, slug: g.slug, folderId: g.folderId, data: g.data, updatedAt: g.updatedAt }, g._row);
-    return { ok: true };
+    return { ok: true, g: g, was: was };
   });
+  const st = res.g.data.facesState, name = res.g.data.title || res.g.slug;
+  if (st.st !== res.was && (st.st === 'done' || st.st === 'error')) {
+    pushQueue_(st.st === 'done'
+      ? { title: 'זיהוי הפנים הסתיים ✓', body: name + ' · נמצאו ' + st.people + ' אנשים', url: siteUrl_() + '?g=' + encodeURIComponent(res.g.slug), tag: 'f-' + id }
+      : { title: 'זיהוי הפנים נכשל', body: name + ' · ' + st.err, url: 'admin.html', tag: 'f-' + id });
+  }
+  return { ok: true };
+}
+function adminFacesState(t, id) {
+  admin_(t);
+  const g = rows_(T_GAL).find(r => r.id === id);
+  return { facesOn: !!(g && g.data.facesOn), facesState: (g && g.data.facesState) || null };
 }
 
 /** אחרי העלאה: מרעננים את הרשימה, קובעים תמונת שער ומעדכנים את דף התצוגה המקדימה */

@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -655,6 +655,7 @@ async function indexFaces(galleryId) {
   const out = await save(true);
   await status({ st: 'done', n: items.length, total: items.length, faces: faces.length, people: out.people.length });
   log('faces done', galleryId, faces.length, 'faces', out.people.length, 'people');
+  notify('זיהוי הפנים הסתיים', `נמצאו ${out.people.length} אנשים`);
 }
 
 /* ───── שליטה מרחוק: הטלפון מבקש דרך השרת, המק עונה ───── */
