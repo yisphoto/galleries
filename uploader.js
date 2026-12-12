@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -489,7 +489,10 @@ async function pushLoop() {
  * הספריות מותקנות פעם אחת לתיקייה face/ (בערך 30MB). */
 const FACE_DIR = path.join(DIR, 'face');
 const FACE_PKGS = ['@vladmandic/face-api@^1.7.13', '@tensorflow/tfjs@^4.20.0', '@tensorflow/tfjs-backend-wasm@^4.20.0', 'jpeg-js@^0.4.4'];
-const FACE_MIN = 0.022;          // פרצוף קטן מזה (יחסית לצלע הארוכה) לא נספר – הטביעה לא אמינה
+const FACE_MIN = 0.022;          // מתחת לזה לא שומרים בכלל
+// סינון "פרצופים טובים" – מה שנספר באנשים ובסלפי. נשמר גם בתוך faces.json כדי שהגלריה תשתמש באותם ערכים
+const FACE_CFG = { minScore: 0.8, minSize: 0.045, minSharp: 45, edge: 0.004 };
+const FACES_V = 2;
 const FACE_Q = 250;              // כימות הטביעה ל-Int8
 const CLUSTER_T = 0.45, MERGE_T = 0.40, PERSON_MIN = 3, PEOPLE_MAX = 60;
 let FA = null, faceBusy = false;
@@ -521,13 +524,36 @@ async function faceEngine() {
   await faceapi.nets.ssdMobilenetv1.loadFromDisk(md);
   await faceapi.nets.faceLandmark68Net.loadFromDisk(md);
   await faceapi.nets.faceRecognitionNet.loadFromDisk(md);
-  FA = { tf, faceapi, jpeg: req('jpeg-js'), opt: new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 60 }) };
+  FA = { tf, faceapi, jpeg: req('jpeg-js'), opt: new faceapi.SsdMobilenetv1Options({ minConfidence: 0.6, maxResults: 60 }) };
   log('faces: engine ready', tf.getBackend());
   return FA;
 }
 
 const qDesc = d => { const a = Int8Array.from(d, v => Math.max(-127, Math.min(127, Math.round(v * FACE_Q)))); return Buffer.from(a.buffer, a.byteOffset, a.length).toString('base64'); };
 const dqDesc = b => { const u = Buffer.from(b, 'base64'); const a = new Int8Array(u.buffer, u.byteOffset, u.length); return Float32Array.from(a, v => v / FACE_Q); };
+/** חדות הפרצוף: שונות של לפלסיאן על הפרצוף מוקטן ל-64x64 (נמוך = מטושטש / לא בפוקוס) */
+function sharpness(rgb, W, H, b) {
+  const N = 64, g = new Float32Array(N * N);
+  const x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), bw = Math.min(W - x0, b.width), bh = Math.min(H - y0, b.height);
+  if (bw < 8 || bh < 8) return 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    let sum = 0, cnt = 0;
+    const ya = Math.floor(y0 + j * bh / N), yb = Math.max(ya + 1, Math.floor(y0 + (j + 1) * bh / N));
+    const xa = Math.floor(x0 + i * bw / N), xb = Math.max(xa + 1, Math.floor(x0 + (i + 1) * bw / N));
+    for (let y = ya; y < yb && y < H; y += Math.max(1, (yb - ya) >> 2)) for (let x = xa; x < xb && x < W; x += Math.max(1, (xb - xa) >> 2)) {
+      const k = (y * W + x) * 3; sum += 0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]; cnt++;
+    }
+    g[j * N + i] = cnt ? sum / cnt : 0;
+  }
+  let m = 0, m2 = 0, n = 0;
+  for (let j = 1; j < N - 1; j++) for (let i = 1; i < N - 1; i++) {
+    const v = 4 * g[j * N + i] - g[j * N + i - 1] - g[j * N + i + 1] - g[(j - 1) * N + i] - g[(j + 1) * N + i];
+    m += v; m2 += v * v; n++;
+  }
+  m /= n; return Math.round(m2 / n - m * m);
+}
+const goodFace = (f, c) => (f.s || 0) >= c.minScore && Math.max(f.b[2], f.b[3]) >= c.minSize
+  && (f.q == null || f.q >= c.minSharp) && f.b[0] > c.edge && f.b[1] > c.edge && f.b[0] + f.b[2] < 1 - c.edge && f.b[1] + f.b[3] < 1 - c.edge;
 const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) { const x = a[i] - b[i]; s += x * x; } return Math.sqrt(s); };
 
 async function facesInImage(buf) {
@@ -542,7 +568,7 @@ async function facesInImage(buf) {
       const b = r.detection.box;
       if (Math.min(b.width, b.height) / L < FACE_MIN) continue;
       const r3 = x => Math.round(x * 1000) / 1000;
-      out.push({ b: [r3(b.x / W), r3(b.y / H), r3(b.width / W), r3(b.height / H)], s: Math.round(r.detection.score * 100) / 100, d: qDesc(r.descriptor) });
+      out.push({ b: [r3(b.x / W), r3(b.y / H), r3(b.width / W), r3(b.height / H)], s: Math.round(r.detection.score * 100) / 100, q: sharpness(img.data, W, H, b), d: qDesc(r.descriptor) });
     }
     return out;
   } finally { t.dispose(); }
@@ -615,6 +641,7 @@ async function indexFaces(galleryId) {
   // המשך מאיפה שעצרנו (גם אחרי הפעלה מחדש)
   let old = { done: [], faces: [] };
   try { const r = await fetch(base + 'faces.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) old = await r.json(); } catch (e) {}
+  if ((old.v || 1) < FACES_V) old = { done: [], faces: [] }; // פורמט ישן – סורקים מחדש
   const ids = new Set(items.map(i => i.id));
   const done = new Set((old.done || []).filter(id => ids.has(id)));
   const faces = (old.faces || []).filter(f => ids.has(f.i));
@@ -625,12 +652,13 @@ async function indexFaces(galleryId) {
     const byI = {}; items.forEach(i => { byI[i.id] = i; });
     faces.forEach(f => { f._v = f._v || dqDesc(f.d); });
     const sizeOf = f => { const it = byI[f.i] || { w: 3, h: 2 }; return f.b[2] * it.w * f.b[3] * it.h * (f.s || 1); };
-    const people = final ? clusterFaces(faces, sizeOf)
-      .map(c => ({ c, items: [...new Set(c.f.map(k => faces[k].i))] }))
+    const good = faces.map((f, k) => k).filter(k => goodFace(faces[k], FACE_CFG));
+    const people = final ? clusterFaces(good.map(k => faces[k]), sizeOf)
+      .map(c => ({ c: { f: c.f.map(x => good[x]) }, items: [...new Set(c.f.map(x => faces[good[x]].i))] }))
       .filter(p => p.items.length >= PERSON_MIN)
       .sort((a, b) => b.items.length - a.items.length).slice(0, PEOPLE_MAX)
       .map(p => { const cover = p.c.f.slice().sort((a, b) => sizeOf(faces[b]) - sizeOf(faces[a]))[0]; return { c: cover, items: p.items }; }) : (old.people || []);
-    const out = { v: 1, updated: new Date().toISOString(), done: [...done], faces: faces.map(f => ({ i: f.i, b: f.b, s: f.s, d: f.d })), people: final ? people : [] };
+    const out = { v: FACES_V, cfg: FACE_CFG, updated: new Date().toISOString(), done: [...done], faces: faces.map(f => ({ i: f.i, b: f.b, s: f.s, q: f.q, d: f.d })), people: final ? people : [] };
     for (let a = 1; ; a++) {
       try { const r = await api('adminR2Presign', galleryId, [], false, true); await put({ id: 'faces' }, r.faces, Buffer.from(JSON.stringify(out)), 'application/json'); break; }
       catch (e) { if (a > 6) throw e; await sleep(3000 * a); }
@@ -653,7 +681,7 @@ async function indexFaces(galleryId) {
     if (Date.now() - lastSave > 120000) { lastSave = Date.now(); await save(false); }
   }
   const out = await save(true);
-  await status({ st: 'done', n: items.length, total: items.length, faces: faces.length, people: out.people.length });
+  await status({ st: 'done', n: items.length, total: items.length, faces: faces.filter(f => goodFace(f, FACE_CFG)).length, people: out.people.length });
   log('faces done', galleryId, faces.length, 'faces', out.people.length, 'people');
   notify('זיהוי הפנים הסתיים', `נמצאו ${out.people.length} אנשים`);
 }
@@ -755,4 +783,4 @@ async function main() {
 }
 process.on('unhandledRejection', e => log('unhandled', e));
 if (require.main === module) main();
-module.exports = { clusterFaces, qDesc, dqDesc, dist, remoteLs, remoteHandle, scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };
+module.exports = { sharpness, goodFace, clusterFaces, qDesc, dqDesc, dist, remoteLs, remoteHandle, scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };

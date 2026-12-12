@@ -701,8 +701,11 @@ async function findMe(file) {
     let r = await fa.detectSingleFace(im, new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 })).withFaceLandmarks().withFaceDescriptor();
     if (!r) r = await fa.detectSingleFace(im, new fa.SsdMobilenetv1Options({ minConfidence: 0.4 })).withFaceLandmarks().withFaceDescriptor();
     if (!r) { t.classList.remove('busy'); toast(L.faceNone); return; }
-    const me = r.descriptor, best = {};
+    const me = r.descriptor, best = {}, c = st.faces.cfg;
+    const good = f => !c || ((f.s || 0) >= c.minScore && Math.max(f.b[2], f.b[3]) >= c.minSize && (f.q == null || f.q >= c.minSharp)
+      && f.b[0] > c.edge && f.b[1] > c.edge && f.b[0] + f.b[2] < 1 - c.edge && f.b[1] + f.b[3] < 1 - c.edge);
     st.faces.faces.forEach(f => {
+      if (!good(f)) return;
       f._v = f._v || deq(f.d);
       let s = 0; for (let i = 0; i < me.length; i++) { const x = me[i] - f._v[i]; s += x * x; }
       const dd = Math.sqrt(s);
