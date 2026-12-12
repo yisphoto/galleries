@@ -104,6 +104,21 @@ svg{display:block}
 .pop{animation:pop .35s ease}
 @keyframes pop{40%{transform:scale(1.25)}}
 
+.people{margin:0 6px 26px}
+.people-h{font-size:13px;color:var(--muted);margin:0 2px 10px}
+.people-row{display:flex;gap:14px;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.people-row::-webkit-scrollbar{display:none}
+.pp{flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;background:none;border:0;padding:0;cursor:pointer;font:inherit;color:var(--muted)}
+.pp b{font-weight:500;font-size:12px}
+.pc{display:block;width:66px;height:66px;border-radius:50%;background-color:var(--soft);background-repeat:no-repeat;box-shadow:0 0 0 2px #fff,0 0 0 3px var(--line);transition:box-shadow .15s}
+.pp.on .pc{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--ink,#111)}
+.pp.on b{color:var(--ink,#111)}
+.pp.me .pc,.pc.me{display:flex;align-items:center;justify-content:center;color:var(--ink,#111)}
+.pp.me .pc svg{width:26px;height:26px}
+.pc.sm{width:48px;height:48px;flex:none}
+.pc.me svg{width:22px;height:22px}
+.facebar .fb-who{display:flex;align-items:center;gap:14px}
+.facebar .sm2{font-size:13px;color:var(--muted);margin-top:2px}
 .favbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin:0 6px 24px;padding:18px 22px;background:var(--soft);border-radius:16px}
 .favbar .count{font-family:var(--serif);font-size:22px}
 .favbar .sm{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:13px;color:#2e7d4f}
@@ -225,6 +240,9 @@ const DICT = {
     view:'לצפייה בגלריה', pwTitle:'הגלריה מוגנת בסיסמה', pw:'סיסמה', enter:'כניסה', wrong:'הסיסמה שגויה', toomany:'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות',
     notfound:'הגלריה לא נמצאה', notfoundSub:'ייתכן שהקישור שגוי או שהגלריה הוסרה.', expired:'תוקף הגלריה הסתיים', unavailable:'הגלריה אינה זמינה כרגע', contact:'לפרטים אפשר לפנות לצלם.',
     homeTitle:'ברוכים הבאים', homeSub:'כדי לצפות בגלריה, היכנסו דרך הקישור שקיבלתם.',
+    people:'אנשים בגלריה', findMe:'מצאו אותי', findMeSub:'סלפי', faceN:'{n} תמונות', yourPhotos:'התמונות שלך', thisPerson:'התמונות של האדם הזה',
+    faceLoading:'מכין את זיהוי הפנים… (פעם ראשונה לוקח כמה שניות)', faceSearching:'מחפש אותך בגלריה…', faceNone:'לא מצאנו פנים בתמונה. נסו סלפי מקרוב, באור טוב ובלי משקפי שמש.',
+    faceNoMatch:'לא מצאנו אותך בגלריה. אפשר לנסות סלפי אחר, או לעבור על כל התמונות.', faceErr:'זיהוי הפנים לא עבד במכשיר הזה', facePrivacy:'הסלפי נבדק רק בטלפון שלך ולא נשלח לשום מקום',
     all:'הכול', favorites:'מועדפים', downloadAll:'הורדה', share:'שיתוף', copied:'הקישור הועתק',
     download:'הורדה', fav:'אהבתי', unfav:'הסרה מהמועדפים', comment:'הערה', commentPh:'כתבו הערה לצלם על התמונה הזו…', send:'שליחה', cancel:'ביטול', close:'סגירה',
     commentSent:'ההערה נשלחה לצלם', yourComments:'ההערות שלך על התמונה',
@@ -249,6 +267,9 @@ const DICT = {
     view:'View gallery', pwTitle:'This gallery is password protected', pw:'Password', enter:'Enter', wrong:'Incorrect password', toomany:'Too many attempts. Please try again in a few minutes',
     notfound:'Gallery not found', notfoundSub:'The link may be wrong or the gallery was removed.', expired:'This gallery has expired', unavailable:'This gallery is not available', contact:'Please contact your photographer.',
     homeTitle:'Welcome', homeSub:'Please open your gallery using the link you received.',
+    people:'People', findMe:'Find me', findMeSub:'Selfie', faceN:'{n} photos', yourPhotos:'Your photos', thisPerson:'Photos of this person',
+    faceLoading:'Preparing face search… (first time takes a few seconds)', faceSearching:'Looking for you…', faceNone:'No face found. Try a close selfie in good light, without sunglasses.',
+    faceNoMatch:'We could not find you in this gallery. Try another selfie, or browse all photos.', faceErr:'Face search does not work on this device', facePrivacy:'Your selfie is checked on your phone only and is not uploaded',
     all:'All', favorites:'Favorites', downloadAll:'Download', share:'Share', copied:'Link copied',
     download:'Download', fav:'Favorite', unfav:'Remove favorite', comment:'Comment', commentPh:'Leave a note for the photographer about this photo…', send:'Send', cancel:'Cancel', close:'Close',
     commentSent:'Comment sent', yourComments:'Your comments on this photo',
@@ -273,6 +294,7 @@ const DICT = {
 let L = DICT.he, RTL = true;
 
 const ICONS = {
+  camera:'<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3.5"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
@@ -375,7 +397,7 @@ function cancelModal() { const c = modalCancel; closeModal(); if (c) c(); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') cancelModal(); });
 
 /* ───── state ───── */
-const st = { token:'', meta:null, sections:[], items:[], byId:{}, favs:new Set(), visitor:null, submittedAt:'', comments:[], view:'all', list:[], lbList:[], lb:-1, folderUrl:'' };
+const st = { faces:null, face:null, token:'', meta:null, sections:[], items:[], byId:{}, favs:new Set(), visitor:null, submittedAt:'', comments:[], view:'all', list:[], lbList:[], lb:-1, folderUrl:'' };
 
 function loadVisitor() {
   let v = null;
@@ -473,6 +495,7 @@ function start(r) {
   render();
   buildLb();
   scheduleReview();
+  loadFaces();
   if ((st.meta.allowFavorites || st.meta.allowComments) && st.visitor.name) {
     api('getVisitorData', SLUG, st.token, st.visitor).then(v => {
       st.favs = new Set(v.favs || []); st.submittedAt = v.submittedAt || ''; st.comments = v.comments || [];
@@ -544,6 +567,16 @@ function setView(v) {
 
 function renderMain() {
   const main = $('#main'); main.innerHTML = '';
+  if (st.view !== 'favs' && st.faces && st.faces.people.length) main.appendChild(peopleEl());
+  if (st.view === 'face' && st.face) {
+    const items = st.items.filter(it => st.face.ids.has(it.id));
+    if (st.face.order) items.sort((a, b) => st.face.order[a.id] - st.face.order[b.id]);
+    main.appendChild(faceBarEl(items));
+    st.list = items;
+    const grid = document.createElement('div'); grid.className = 'grid'; grid._items = items; main.appendChild(grid);
+    layoutAll();
+    return;
+  }
   if (st.view === 'favs') {
     const favItems = st.items.filter(it => st.favs.has(it.id));
     main.appendChild(favBarEl(favItems.length));
@@ -582,6 +615,106 @@ function favBarEl(n) {
   if (df) df.onclick = () => { const items = st.items.filter(it => st.favs.has(it.id)); MOBILE || !HAS_KEY ? saveFavsPhone(items) : downloadZip(items, st.meta.title + ' - ' + L.favorites, false); };
   const sb = d.querySelector('[data-a=submit]'); if (sb) sb.onclick = submitSelection;
   return d;
+}
+
+/* ───── זיהוי פנים: עיגולי אנשים + חיפוש לפי סלפי ─────
+ * faces.json נוצר במק של הצלם. כאן רק משווים – הסלפי לא יוצא מהמכשיר. */
+const FACE_Q = 250, FACE_MATCH = 0.55, FACEAPI = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1/';
+async function loadFaces() {
+  const m = st.meta;
+  if (!m || !m.faces || m.subset || !S.r2Public) return;
+  const first = st.items.find(it => isR2(it.id)); if (!first) return;
+  const gid = R2RX.exec(first.id)[1];
+  try {
+    const r = await fetch(`${S.r2Public}g/${gid}/faces.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const f = await r.json();
+    if (!f || !Array.isArray(f.faces)) return;
+    f.people = (f.people || []).map(p => ({ c: f.faces[p.c], items: (p.items || []).filter(id => st.byId[id]) })).filter(p => p.c && st.byId[p.c.i] && p.items.length);
+    st.faces = f;
+    if (st.view !== 'favs') renderMain();
+  } catch (e) {}
+}
+function faceStyle(face, S0) {
+  const it = st.byId[face.i]; if (!it) return '';
+  const iw = it.w || 3, ih = it.h || 2, [bx, by, bw, bh] = face.b;
+  const k = 1.75 * Math.max(bw * iw, bh * ih), sc = S0 / k;
+  const W = iw * sc, H = ih * sc, cx = (bx + bw / 2) * W, cy = (by + bh / 2.2) * H;
+  return `background-image:url('${thumb(face.i, 800)}');background-size:${W.toFixed(1)}px ${H.toFixed(1)}px;background-position:${(S0 / 2 - cx).toFixed(1)}px ${(S0 / 2 - cy).toFixed(1)}px`;
+}
+function peopleEl() {
+  const d = document.createElement('div'); d.className = 'people';
+  const sel = st.view === 'face' && st.face ? st.face.key : '';
+  d.innerHTML = `<div class="people-h">${esc(L.people)}</div><div class="people-row">
+    <button class="pp me ${sel === 'me' ? 'on' : ''}" data-me><span class="pc">${ic('camera')}</span><b>${esc(L.findMe)}</b></button>
+    ${st.faces.people.map((p, i) => `<button class="pp ${sel === 'p' + i ? 'on' : ''}" data-p="${i}"><span class="pc" style="${faceStyle(p.c, 66)}"></span><b>${p.items.length}</b></button>`).join('')}
+    <input type="file" accept="image/*" capture="user" hidden></div>`;
+  d.querySelectorAll('[data-p]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.p, p = st.faces.people[i];
+    if (st.view === 'face' && st.face && st.face.key === 'p' + i) return setView('all');
+    st.face = { key: 'p' + i, ids: new Set(p.items), label: L.thisPerson, person: p };
+    setView('face');
+  });
+  const inp = d.querySelector('input[type=file]');
+  d.querySelector('[data-me]').onclick = () => { inp.value = ''; inp.click(); };
+  inp.onchange = () => { if (inp.files[0]) findMe(inp.files[0]); };
+  return d;
+}
+function faceBarEl(items) {
+  const d = document.createElement('div'); d.className = 'favbar facebar';
+  const p = st.face.person;
+  d.innerHTML = `<div class="fb-who">${p ? `<span class="pc sm" style="${faceStyle(p.c, 48)}"></span>` : `<span class="pc sm me">${ic('camera')}</span>`}
+      <div><div class="count">${esc(st.face.label)}</div><div class="sm2">${esc(fmt(L.faceN, { n: items.length }))}</div></div></div>
+    <div class="fb-btns"><button class="btn light" data-a="back">${esc(L.backToAll)}</button>
+      ${items.length && st.meta.allowDownload ? `<button class="btn light" data-a="dl">${ic('download')}${esc(MOBILE ? L.saveFavs : L.downloadAll)}</button>` : ''}</div>`;
+  d.querySelector('[data-a=back]').onclick = () => setView('all');
+  const dl = d.querySelector('[data-a=dl]');
+  if (dl) dl.onclick = () => MOBILE || !HAS_KEY ? saveFavsPhone(items) : downloadZip(items, st.meta.title + ' - ' + st.face.label, false);
+  return d;
+}
+let FAPI = null;
+async function faceApi() {
+  if (FAPI) return FAPI;
+  const fa = await import(FACEAPI + 'dist/face-api.esm.js');
+  const M = FACEAPI + 'model/';
+  await Promise.all([fa.nets.tinyFaceDetector.loadFromUri(M), fa.nets.ssdMobilenetv1.loadFromUri(M), fa.nets.faceLandmark68Net.loadFromUri(M), fa.nets.faceRecognitionNet.loadFromUri(M)]);
+  FAPI = fa; return fa;
+}
+function loadImg(file) {
+  return new Promise((res, rej) => { const u = URL.createObjectURL(file), im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('img')); im.src = u; });
+}
+function deq(b) { const s = atob(b), a = new Float32Array(s.length); for (let i = 0; i < s.length; i++) { const v = s.charCodeAt(i); a[i] = (v > 127 ? v - 256 : v) / FACE_Q; } return a; }
+async function findMe(file) {
+  const t = $('#toast');
+  const say = msg => { t.textContent = msg; t.classList.add('show', 'busy'); clearTimeout(toastT); };
+  try {
+    say(L.faceLoading);
+    const fa = await faceApi();
+    say(L.faceSearching);
+    let im = await loadImg(file);
+    // מקטינים סלפי ענק כדי שהטלפון לא ייתקע
+    if (Math.max(im.naturalWidth, im.naturalHeight) > 1280) {
+      const k = 1280 / Math.max(im.naturalWidth, im.naturalHeight), c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); im = c;
+    }
+    let r = await fa.detectSingleFace(im, new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 })).withFaceLandmarks().withFaceDescriptor();
+    if (!r) r = await fa.detectSingleFace(im, new fa.SsdMobilenetv1Options({ minConfidence: 0.4 })).withFaceLandmarks().withFaceDescriptor();
+    if (!r) { t.classList.remove('busy'); toast(L.faceNone); return; }
+    const me = r.descriptor, best = {};
+    st.faces.faces.forEach(f => {
+      f._v = f._v || deq(f.d);
+      let s = 0; for (let i = 0; i < me.length; i++) { const x = me[i] - f._v[i]; s += x * x; }
+      const dd = Math.sqrt(s);
+      if (dd < FACE_MATCH && st.byId[f.i] && !(best[f.i] <= dd)) best[f.i] = dd;
+    });
+    const ids = Object.keys(best);
+    t.classList.remove('busy', 'show');
+    if (!ids.length) { toast(L.faceNoMatch); return; }
+    st.face = { key: 'me', ids: new Set(ids), order: best, label: L.yourPhotos };
+    setView('face');
+    toast(L.facePrivacy);
+  } catch (e) { console.error(e); t.classList.remove('busy'); toast(L.faceErr); }
 }
 
 /* ───── justified layout ───── */

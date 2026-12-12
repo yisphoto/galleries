@@ -390,6 +390,29 @@ async function macAdd(g, pick) {
   toast('ההעלאה עברה למק וממשיכה ברקע. אפשר לסגור את הדפדפן ✓');
 }
 
+/* ───── זיהוי פנים: מצב + הפעלה במק ───── */
+function facesText(g) {
+  const f = g && g.facesState;
+  if (!g || !g.id || !f) return '';
+  const when = f.at ? ' · ' + new Date(f.at).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  if (f.st === 'done') return `✓ נמצאו ${f.people} אנשים (${f.faces} פרצופים)${when}`;
+  if (f.st === 'running' || f.st === 'starting') return `סורק פנים במק… ${f.n || 0} מתוך ${f.total || '?'}${when}`;
+  if (f.st === 'error') return `זיהוי הפנים נכשל: ${f.err}${when}`;
+  if (f.st === 'queued') return 'ממתין למק…';
+  return '';
+}
+async function facesNow(g) {
+  try {
+    if (!g.facesOn) { await call('adminFacesStatus', g.id, { st: 'queued', on: true }); g.facesOn = true; }
+    const devs = (await call('adminRemoteDevices')).devices;
+    const on = devs.filter(d => d.online);
+    if (!on.length) return toast(devs.length ? 'המק לא מחובר כרגע. הסריקה תתחיל כשהוא יהיה דלוק' : 'צריך את המעלה במק כדי לסרוק פנים', true);
+    toast('שולח למק…');
+    await remoteCall(on[0].id, 'faces', { galleryId: g.id });
+    toast(`הסריקה התחילה ב${on[0].name}. בסיום יופיעו עיגולי האנשים בגלריה`);
+  } catch (e) { fail(e); }
+}
+
 /* ───── המק בבית: דפדוף בתיקיות והעלאה מרחוק (דרך השרת) ───── */
 async function remoteCall(dev, op, args) {
   const { id } = await call('adminRemote', dev, op, args || {});
@@ -1330,7 +1353,7 @@ function openMore(g) {
   const m = modal(esc(g.title || g.slug), `<div class="menu">
     <button data-m="open">${ic('ext')}פתיחת הגלריה</button>
     <button data-m="msg">${ic('msg')}העתקת הודעה ללקוח (קישור + סיסמה)</button>
-    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button>${!LOCAL ? `<button data-m="radd">${ic('folder')}הוספת תיקייה מהמק בבית</button>` : ''}<button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>${g.count ? `<button data-m="pick">${ic('image')}בחירת תמונות לתיק העבודות</button>` : ''}`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
+    ${g.storage === 'r2' ? (g.purged ? '' : `<button data-m="add">${ic('folder')}הוספת תיקייה</button>${!LOCAL ? `<button data-m="radd">${ic('folder')}הוספת תיקייה מהמק בבית</button>` : ''}<button data-m="addf">${ic('plus')}הוספת תמונות בודדות</button>${g.count ? `<button data-m="faces">${ic('refresh')}${g.facesOn ? 'סריקת פנים עכשיו' : 'הפעלת זיהוי פנים וסריקה'}</button>` : ''}${g.count ? `<button data-m="pick">${ic('image')}בחירת תמונות לתיק העבודות</button>` : ''}`) : `<a href="https://drive.google.com/drive/folders/${esc(g.folderId)}" target="_blank" rel="noopener">${ic('folder')}פתיחת התיקייה בדרייב</a>`}
     <button data-m="refresh">${ic('refresh')}רענון רשימת התמונות</button>
     <button data-m="archive">${ic('archive')}${archived ? 'החזרה מהארכיון' : 'העברה לארכיון (הגלריה תיסגר ללקוח)'}</button>
     <button data-m="del" class="red">${ic('trash')}מחיקת הגלריה</button></div>`);
@@ -1339,6 +1362,7 @@ function openMore(g) {
     if (k === 'open') { window.open(galUrl(g.slug), '_blank'); closeModal(); }
     if (k === 'msg') { copy(clientMsg(g), 'ההודעה הועתקה. אפשר להדביק בוואטסאפ'); closeModal(); }
     if (k === 'pick') { closeModal(); return openPick(g); }
+    if (k === 'faces') { closeModal(); return facesNow(g); }
     if (k === 'radd') { closeModal(); try { const r = await remoteBrowse(); if (r) await macAdd(g, r); } catch (e) { fail(e); } return; }
     if (k === 'add' || k === 'addf') {
       closeModal();
@@ -1364,7 +1388,7 @@ let ED = null;
 function openEditor(g) {
   const isNew = !g;
   ED = Object.assign({ id:'', folderId:'', title:'', client:'', clientEmail:'', date: today(), slug:'', password:'', expires:'',
-    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'', secOrder: [],
+    allowDownload:true, allowFavorites:true, allowComments:true, selectionLimit:0, watermark:'', lang:'he', coverId:'', coverPos:'50% 50%', message:'', notes:'', secOrder: [], facesOn: true,
     storage: DATA.settings.r2On ? 'r2' : 'drive' }, g || {});
   ED._slugTouched = !isNew; ED._files = null;
   const S2 = DATA.settings, isR2 = () => ED.storage === 'r2';
@@ -1404,6 +1428,7 @@ function openEditor(g) {
       ${sw('allowFavorites', 'בחירת מועדפים', 'הלקוח מסמן תמונות בלב ושולח לך את הבחירה')}
       <div class="frow" id="e-limrow"><div class="fl"><label>מספר תמונות מקסימלי לבחירה</label><input class="inp" type="number" min="0" data-k="selectionLimit" value="${ED.selectionLimit || ''}" placeholder="ללא הגבלה"><div class="hint">שימושי לבחירת תמונות לאלבום</div></div></div>
       ${sw('allowComments', 'הערות על תמונות', 'הלקוח יכול לכתוב לך הערה על כל תמונה (למשל בקשת עריכה)')}
+      <div id="e-facesw">${sw('facesOn', 'זיהוי פנים', 'עיגולי אנשים בראש הגלריה + "מצאו אותי" עם סלפי. מתבצע במק אחרי ההעלאה')}<div class="hint" id="e-facest" style="margin:-4px 0 10px">${esc(facesText(ED))}</div></div>
       <div class="frow"><div class="fl"><label>סימן מים</label><input class="inp" data-k="watermark" value="${esc(ED.watermark)}" placeholder="לדוגמה: © שם הסטודיו"><div class="hint">מופיע על התמונות בתצוגה בלבד, הקבצים בדרייב לא משתנים</div></div>
         <div class="fl"><label>שפת הגלריה</label><select class="inp" data-k="lang"><option value="he">עברית</option><option value="en">English</option></select></div></div>
       <div id="e-dlnote"></div>
@@ -1435,6 +1460,7 @@ function openEditor(g) {
   const expI = $('[data-k=expires]', m);
   const syncStor = () => {
     $('#sec-r2').style.display = isR2() ? '' : 'none';
+    if ($('#e-facesw')) $('#e-facesw').style.display = isR2() ? '' : 'none';
     $('#sec-drive').style.display = isR2() ? 'none' : '';
     if (isR2() && isNew) {
       expI.value = ''; expI.disabled = true;

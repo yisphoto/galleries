@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-09.5';
+const CODE_VERSION = '2026-12-12.1';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -56,7 +56,7 @@ function doPost(e) {
     getSettings, getGallery, unlockGallery, getVisitorData, toggleFavorite, submitSelection, addComment, logDownload,
     getFileData, addReview, requestExtension,
     adminR2Presign, adminR2Done, adminUpReport, adminUpList, adminUpCmd, adminPairDevice, adminDevices, adminRevokeDevice, deviceHello,
-    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone,
+    adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone, adminFacesStatus,
     adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushDrop,
     adminLogin, adminGetReviews, adminDeleteReview, adminPublishAll, adminGetData, adminListFolders, adminCreateFolder, adminFolderFromLink, adminFolderPhotos,
     adminSaveGallery, adminSetStatus, adminDeleteGallery, adminGetSelections, adminRefresh, adminSaveSettings,
@@ -116,7 +116,7 @@ function getGallery(slug, token, countView, sid) {
     folderUrl: allowDl && !r2 ? folderUrl_(sec.id) : '',
     items: sec.items,
   }));
-  if (r2) { m.storage = 'r2'; m.closes = g.data.expires || ''; m.deletes = g.data.deleteAt || ''; }
+  if (r2) { m.storage = 'r2'; m.closes = g.data.expires || ''; m.deletes = g.data.deleteAt || ''; m.faces = !!g.data.facesOn; }
   return { meta: m, sections: sections, folderUrl: allowDl && !r2 ? folderUrl_(g.folderId) : '', settings: settings };
 }
 
@@ -301,7 +301,7 @@ function adminGetData(t, siteUrl) {
       allowComments: !!d.allowComments, selectionLimit: Number(d.selectionLimit) || 0,
       watermark: d.watermark || '', lang: d.lang || 'he', coverId: d.coverId || '', coverPos: d.coverPos || '50% 50%',
       message: d.message || '', notes: d.notes || '', createdAt: d.createdAt || '', shareUrl: shareUrl_(g),
-      storage: isR2_(g) ? 'r2' : 'drive', deleteAt: d.deleteAt || '', purged: d.purged || '', extended: d.extended || '', count: d.count || 0, pfOffer: d.pfOffer || '', secOrder: d.secOrder || [],
+      storage: isR2_(g) ? 'r2' : 'drive', deleteAt: d.deleteAt || '', purged: d.purged || '', extended: d.extended || '', count: d.count || 0, pfOffer: d.pfOffer || '', secOrder: d.secOrder || [], facesOn: !!d.facesOn, facesState: d.facesState || null,
       views: stats.views || 0, downloads: stats.downloads || 0,
       visitors: vv.length,
       favorites: vv.reduce((a, v) => a + (v.data.favs || []).length, 0),
@@ -414,6 +414,7 @@ function adminSaveGallery(t, g) {
     d.watermark = str_(g.watermark, 60);
     d.lang = g.lang === 'en' ? 'en' : 'he';
     d.message = str_(g.message, 3000);
+    d.facesOn = !!g.facesOn;
     d.secOrder = (Array.isArray(g.secOrder) ? g.secOrder : []).slice(0, 60).map(x => str_(x, 200)).filter(Boolean);
     d.notes = str_(g.notes, 3000);
     d.coverPos = /^\d{1,3}% \d{1,3}%$/.test(String(g.coverPos || '')) ? g.coverPos : '50% 50%';
@@ -1018,7 +1019,7 @@ function r2Dates_(d) {
 /* ---- API לניהול ---- */
 
 /** כתובות העלאה חתומות (שעה) לכל קובץ: מקור, תצוגה וממוזער */
-function adminR2Presign(t, id, files, withManifest) {
+function adminR2Presign(t, id, files, withManifest, withFaces) {
   admin_(t);
   const c = r2Need_();
   const g = rows_(T_GAL).find(r => r.id === id);
@@ -1031,7 +1032,22 @@ function adminR2Presign(t, id, files, withManifest) {
     if (fid.length < 8) throw new Error('bad file id');
     return { fid: fid, o: r2Presign_(c, 'PUT', base + 'o/' + fid + '.' + ext), p: r2Presign_(c, 'PUT', base + 'p/' + fid + '.jpg'), t: r2Presign_(c, 'PUT', base + 't/' + fid + '.jpg') };
   });
-  return { files: out, manifest: withManifest ? r2Presign_(c, 'PUT', base + 'manifest.json') : '', base: c.pub + base, gid: gid };
+  return { files: out, manifest: withManifest ? r2Presign_(c, 'PUT', base + 'manifest.json') : '', base: c.pub + base, gid: gid,
+    faces: withFaces ? r2Presign_(c, 'PUT', base + 'faces.json') : '', facesOn: !!g.data.facesOn };
+}
+
+/** המק מדווח על מצב זיהוי הפנים בגלריה */
+function adminFacesStatus(t, id, stt) {
+  admin_(t);
+  stt = stt || {};
+  return withLock_(() => {
+    const g = rows_(T_GAL).find(r => r.id === id);
+    if (!g) throw new Error('הגלריה לא נמצאה');
+    if (stt.on) g.data.facesOn = true;
+    g.data.facesState = { st: str_(stt.st, 20), n: +stt.n || 0, total: +stt.total || 0, faces: +stt.faces || 0, people: +stt.people || 0, err: str_(stt.err, 300), at: new Date().toISOString() };
+    writeRow_(T_GAL, { id: g.id, slug: g.slug, folderId: g.folderId, data: g.data, updatedAt: g.updatedAt }, g._row);
+    return { ok: true };
+  });
 }
 
 /** אחרי העלאה: מרעננים את הרשימה, קובעים תמונת שער ומעדכנים את דף התצוגה המקדימה */
@@ -1282,7 +1298,7 @@ function adminSelfUpdate(t) {
 
 /* ════════════════════ שליטה במק מרחוק (מהטלפון) ════════════════════ */
 // הטלפון משאיר בקשה (דפדוף בתיקיות / סריקה / התחלת העלאה), המעלה במק אוסף אותה כל כמה שניות ומחזיר תשובה
-const RM_OPS = { ls: 1, scan: 1, add: 1 };
+const RM_OPS = { ls: 1, scan: 1, add: 1, faces: 1 };
 function devOf_(t) {
   admin_(t);
   const p = String(t).split('.');

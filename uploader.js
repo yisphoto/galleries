@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -344,6 +344,7 @@ async function runJob(j) {
     j.state = failed && failed === j.files.length ? 'error' : 'done';
     j.finished = new Date().toISOString();
     try { await api('adminR2Done', j.galleryId); } catch (e) { log('done call', e); }
+    if (j.state === 'done' && info.facesOn) queueFaces(j.galleryId).catch(e => log('faces queue', e.message));
     notify(j.state === 'done' ? `ההעלאה הסתיימה: ${j.title}` : `ההעלאה נכשלה: ${j.title}`, failed ? `${failed} תמונות לא עלו` : `${j.files.length} תמונות`);
   }
   saveQueue();
@@ -482,6 +483,180 @@ async function pushLoop() {
   } catch (e) { if (!isNetErr(e)) log('pushPull', e.message); }
 }
 
+/* ───── זיהוי פנים (רץ במק, אחרי ההעלאה) ─────
+ * מוריד את גרסת ה-2048 של כל תמונה מ-Cloudflare, מוצא פנים ושומר לכל פרצוף "טביעה" (128 מספרים).
+ * מקבץ פרצופים דומים לאנשים ושומר הכול ב-faces.json בגלריה. הסלפי של האורח מושווה לזה בטלפון שלו.
+ * הספריות מותקנות פעם אחת לתיקייה face/ (בערך 30MB). */
+const FACE_DIR = path.join(DIR, 'face');
+const FACE_PKGS = ['@vladmandic/face-api@^1.7.13', '@tensorflow/tfjs@^4.20.0', '@tensorflow/tfjs-backend-wasm@^4.20.0', 'jpeg-js@^0.4.4'];
+const FACE_MIN = 0.022;          // פרצוף קטן מזה (יחסית לצלע הארוכה) לא נספר – הטביעה לא אמינה
+const FACE_Q = 250;              // כימות הטביעה ל-Int8
+const CLUSTER_T = 0.45, MERGE_T = 0.40, PERSON_MIN = 3, PEOPLE_MAX = 60;
+let FA = null, faceBusy = false;
+
+function npmBin() {
+  const d = path.dirname(process.execPath);
+  for (const n of ['npm', 'npm-cli.js']) { const f = path.join(d, n); if (fs.existsSync(f)) return f; }
+  return 'npm';
+}
+async function faceEngine() {
+  if (FA) return FA;
+  const need = !fs.existsSync(path.join(FACE_DIR, 'node_modules', '@vladmandic', 'face-api', 'package.json'))
+    || !fs.existsSync(path.join(FACE_DIR, 'node_modules', 'jpeg-js'));
+  if (need) {
+    log('faces: installing libraries');
+    await fsp.mkdir(FACE_DIR, { recursive: true });
+    if (!fs.existsSync(path.join(FACE_DIR, 'package.json'))) await fsp.writeFile(path.join(FACE_DIR, 'package.json'), '{"name":"yis-face","private":true}');
+    const env = Object.assign({}, process.env, { PATH: path.dirname(process.execPath) + ':/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin' });
+    await new Promise((res, rej) => execFile(npmBin(), ['install', '--no-audit', '--no-fund', '--loglevel=error', ...FACE_PKGS],
+      { cwd: FACE_DIR, env, timeout: 15 * 60e3, maxBuffer: 20e6 }, (e, out, err) => e ? rej(new Error('התקנת ספריות זיהוי הפנים נכשלה: ' + String(err || e.message).slice(0, 200))) : res()));
+  }
+  const req = m => require(path.join(FACE_DIR, 'node_modules', m));
+  const tf = req('@tensorflow/tfjs');
+  const wasm = req('@tensorflow/tfjs-backend-wasm');
+  wasm.setWasmPaths(path.join(FACE_DIR, 'node_modules', '@tensorflow', 'tfjs-backend-wasm', 'dist') + path.sep);
+  await tf.setBackend('wasm'); await tf.ready();
+  const faceapi = req('@vladmandic/face-api/dist/face-api.node-wasm.js');
+  const md = path.join(FACE_DIR, 'node_modules', '@vladmandic', 'face-api', 'model');
+  await faceapi.nets.ssdMobilenetv1.loadFromDisk(md);
+  await faceapi.nets.faceLandmark68Net.loadFromDisk(md);
+  await faceapi.nets.faceRecognitionNet.loadFromDisk(md);
+  FA = { tf, faceapi, jpeg: req('jpeg-js'), opt: new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 60 }) };
+  log('faces: engine ready', tf.getBackend());
+  return FA;
+}
+
+const qDesc = d => { const a = Int8Array.from(d, v => Math.max(-127, Math.min(127, Math.round(v * FACE_Q)))); return Buffer.from(a.buffer, a.byteOffset, a.length).toString('base64'); };
+const dqDesc = b => { const u = Buffer.from(b, 'base64'); const a = new Int8Array(u.buffer, u.byteOffset, u.length); return Float32Array.from(a, v => v / FACE_Q); };
+const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) { const x = a[i] - b[i]; s += x * x; } return Math.sqrt(s); };
+
+async function facesInImage(buf) {
+  const { tf, faceapi, jpeg, opt } = await faceEngine();
+  const img = jpeg.decode(buf, { useTArray: true, formatAsRGBA: false, maxMemoryUsageInMB: 1024 });
+  const W = img.width, H = img.height;
+  const t = tf.tensor3d(img.data, [H, W, 3], 'int32');
+  try {
+    const res = await faceapi.detectAllFaces(t, opt).withFaceLandmarks().withFaceDescriptors();
+    const L = Math.max(W, H), out = [];
+    for (const r of res) {
+      const b = r.detection.box;
+      if (Math.min(b.width, b.height) / L < FACE_MIN) continue;
+      const r3 = x => Math.round(x * 1000) / 1000;
+      out.push({ b: [r3(b.x / W), r3(b.y / H), r3(b.width / W), r3(b.height / H)], s: Math.round(r.detection.score * 100) / 100, d: qDesc(r.descriptor) });
+    }
+    return out;
+  } finally { t.dispose(); }
+}
+
+/** קיבוץ פרצופים לאנשים: חמדני לפי מרכזים + איחוד מרכזים קרובים */
+function clusterFaces(faces, sizeOf) {
+  const order = faces.map((f, i) => i).sort((a, b) => sizeOf(faces[b]) - sizeOf(faces[a]));
+  const cl = [];
+  for (const i of order) {
+    const d = faces[i]._v;
+    let best = null, bd = 9;
+    for (const c of cl) { const x = dist(d, c.m); if (x < bd) { bd = x; best = c; } }
+    if (best && bd < CLUSTER_T) { best.f.push(i); const n = best.f.length; for (let k = 0; k < d.length; k++) best.m[k] += (d[k] - best.m[k]) / n; }
+    else cl.push({ f: [i], m: Float32Array.from(d) });
+  }
+  for (let merged = true; merged;) {
+    merged = false;
+    for (let a = 0; a < cl.length && !merged; a++) for (let b = a + 1; b < cl.length; b++) {
+      if (dist(cl[a].m, cl[b].m) < MERGE_T) {
+        const A = cl[a], B = cl[b], na = A.f.length, nb = B.f.length;
+        for (let k = 0; k < A.m.length; k++) A.m[k] = (A.m[k] * na + B.m[k] * nb) / (na + nb);
+        A.f = A.f.concat(B.f); cl.splice(b, 1); merged = true; break;
+      }
+    }
+  }
+  return cl;
+}
+
+function facesQueue() { Q.faces = Q.faces || []; return Q.faces; }
+async function queueFaces(galleryId) {
+  galleryId = String(galleryId || '');
+  if (!galleryId) throw new Error('חסרה גלריה');
+  const q = facesQueue();
+  if (!q.includes(galleryId)) q.push(galleryId);
+  await saveQueue();
+  setTimeout(faceLoop, 500);
+  return { queued: true, pos: q.length };
+}
+
+async function faceLoop() {
+  if (faceBusy) return;
+  faceBusy = true;
+  try {
+    for (;;) {
+      const q = facesQueue();
+      if (!q.length) break;
+      if (Q.jobs.some(j => j.state === 'uploading')) { await sleep(30000); continue; } // קודם מסיימים להעלות
+      const gid = q[0];
+      try { await indexFaces(gid); }
+      catch (e) {
+        log('faces error', gid, e.message || e);
+        if (isNetErr(e)) { await sleep(60000); continue; }
+        await api('adminFacesStatus', gid, { st: 'error', err: String(e.message || e) }).catch(() => {});
+      }
+      q.shift(); await saveQueue();
+    }
+  } finally { faceBusy = false; }
+}
+
+async function indexFaces(galleryId) {
+  const status = o => api('adminFacesStatus', galleryId, o).catch(e => log('faces status', e.message));
+  await status({ st: 'starting' });
+  await faceEngine();
+  const info = await api('adminR2Presign', galleryId, [], false, true);
+  const base = info.base;
+  const man = await getManifest(base);
+  const items = []; (man.sections || []).forEach(s => (s.items || []).forEach(i => items.push(i)));
+  if (!items.length) { await status({ st: 'done', n: 0, total: 0 }); return; }
+  // המשך מאיפה שעצרנו (גם אחרי הפעלה מחדש)
+  let old = { done: [], faces: [] };
+  try { const r = await fetch(base + 'faces.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) old = await r.json(); } catch (e) {}
+  const ids = new Set(items.map(i => i.id));
+  const done = new Set((old.done || []).filter(id => ids.has(id)));
+  const faces = (old.faces || []).filter(f => ids.has(f.i));
+  const todo = items.filter(i => !done.has(i.id));
+  const fid = id => id.split('-').slice(2).join('-');
+  let n = done.size, lastRep = 0, lastSave = Date.now();
+  const save = async final => {
+    const byI = {}; items.forEach(i => { byI[i.id] = i; });
+    faces.forEach(f => { f._v = f._v || dqDesc(f.d); });
+    const sizeOf = f => { const it = byI[f.i] || { w: 3, h: 2 }; return f.b[2] * it.w * f.b[3] * it.h * (f.s || 1); };
+    const people = final ? clusterFaces(faces, sizeOf)
+      .map(c => ({ c, items: [...new Set(c.f.map(k => faces[k].i))] }))
+      .filter(p => p.items.length >= PERSON_MIN)
+      .sort((a, b) => b.items.length - a.items.length).slice(0, PEOPLE_MAX)
+      .map(p => { const cover = p.c.f.slice().sort((a, b) => sizeOf(faces[b]) - sizeOf(faces[a]))[0]; return { c: cover, items: p.items }; }) : (old.people || []);
+    const out = { v: 1, updated: new Date().toISOString(), done: [...done], faces: faces.map(f => ({ i: f.i, b: f.b, s: f.s, d: f.d })), people: final ? people : [] };
+    for (let a = 1; ; a++) {
+      try { const r = await api('adminR2Presign', galleryId, [], false, true); await put({ id: 'faces' }, r.faces, Buffer.from(JSON.stringify(out)), 'application/json'); break; }
+      catch (e) { if (a > 6) throw e; await sleep(3000 * a); }
+    }
+    return out;
+  };
+  await status({ st: 'running', n, total: items.length, faces: faces.length });
+  for (const it of todo) {
+    let buf = null;
+    for (let a = 1; a <= 4 && !buf; a++) {
+      try { const r = await fetch(base + 'p/' + fid(it.id) + '.jpg'); if (r.ok) buf = Buffer.from(await r.arrayBuffer()); else if (r.status === 404) break; }
+      catch (e) { await sleep(3000 * a); }
+    }
+    if (buf) {
+      try { for (const f of await facesInImage(buf)) faces.push(Object.assign(f, { i: it.id })); }
+      catch (e) { log('faces img', it.n, e.message); }
+    }
+    done.add(it.id); n++;
+    if (Date.now() - lastRep > 15000) { lastRep = Date.now(); status({ st: 'running', n, total: items.length, faces: faces.length }); }
+    if (Date.now() - lastSave > 120000) { lastSave = Date.now(); await save(false); }
+  }
+  const out = await save(true);
+  await status({ st: 'done', n: items.length, total: items.length, faces: faces.length, people: out.people.length });
+  log('faces done', galleryId, faces.length, 'faces', out.people.length, 'people');
+}
+
 /* ───── שליטה מרחוק: הטלפון מבקש דרך השרת, המק עונה ───── */
 async function remoteLs(p) {
   const home = os.homedir();
@@ -511,6 +686,7 @@ async function remoteHandle(r) {
     return { path: String(a.path), name: path.basename(String(a.path)), count: files.length, bytes: files.reduce((x, f) => x + f.size, 0), sections: secs };
   }
   if (r.op === 'add') return addJob({ galleryId: a.galleryId, title: a.title, path: a.path });
+  if (r.op === 'faces') return queueFaces(a.galleryId);
   throw new Error('bad op');
 }
 let rmFast = 0;
@@ -541,7 +717,7 @@ async function selfUpdate() {
     const src = await r.text();
     const m = src.match(/const VERSION = '([\d.]+)'/);
     if (!m || vnum(m[1]) <= vnum(VERSION) || !src.includes('YisUploader')) return;
-    if (Q.jobs.some(j => j.state === 'uploading')) return; // לא באמצע העלאה
+    if (Q.jobs.some(j => j.state === 'uploading') || faceBusy) return; // לא באמצע העלאה או זיהוי פנים
     await fsp.writeFile(__filename + '.new', src);
     await fsp.rename(__filename + '.new', __filename);
     log('updated to', m[1], '– restarting');
@@ -572,9 +748,10 @@ async function main() {
     api('pushSetup', vapidKeys().pub).catch(e => log('pushSetup', e.message));
     setInterval(pushLoop, 20000).unref(); setTimeout(pushLoop, 5000).unref();
     setTimeout(remoteLoop, 3000);
+    setTimeout(faceLoop, 20000);
   }
   loop();
 }
 process.on('unhandledRejection', e => log('unhandled', e));
 if (require.main === module) main();
-module.exports = { remoteLs, remoteHandle, scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };
+module.exports = { clusterFaces, qDesc, dqDesc, dist, remoteLs, remoteHandle, scanFolder, exifOrientation, addJob, command, jobSummary, encryptPush, vapidAuth, _q: () => Q, _setCfg: c => { CFG = c; } };
