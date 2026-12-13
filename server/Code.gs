@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-13.2';
+const CODE_VERSION = '2026-12-13.3';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -316,7 +316,7 @@ function adminGetData(t, siteUrl) {
       r2On: r2Cfg_().on, r2Account: r2Cfg_().account, r2Bucket: r2Cfg_().bucket, r2KeySet: !!r2Cfg_().key,
       r2Close: R2_CLOSE_DAYS, r2Extend: R2_EXTEND_DAYS, r2Delete: R2_DELETE_DAYS,
       pfOn: !!props_().getProperty('PF_TOKEN'), pfRepo: pfRepo_(), pfSite: pfSite_(),
-      fcmOn: !!props_().getProperty('FCM_KEY'), fcmDevices: fcmTokens_().map(x => x.name) }),
+      fcmOn: !!props_().getProperty('FCM_KEY'), fcmDevices: fcmTokens_().map(x => x.name), fcmLast: JSON.parse(props_().getProperty('FCM_LAST') || 'null') }),
     accountEmail: accountEmail_(),
     rootUrl: rootFolder_().getUrl(),
     dbUrl: db_().getUrl(),
@@ -1381,7 +1381,7 @@ function pushQueue_(msg) {
     q.push(Object.assign({ at: new Date().toISOString() }, msg));
     props_().setProperty('PUSH_Q', JSON.stringify(q.slice(-20)));
   });
-  try { fcmSendAll_(Object.assign({ type: 'event' }, msg)); } catch (e) { console.error('fcm: ' + e); }
+  try { fcmSendAll_(Object.assign({ type: 'event' }, msg)); } catch (e) { console.error('fcm: ' + e); props_().setProperty('FCM_LAST', JSON.stringify({ at: new Date().toISOString(), title: String(msg.title || ''), sent: 0, err: String(e.message || e).slice(0, 200) })); }
 }
 
 /* ───── התראות לאפליקציית האנדרואיד (Firebase Cloud Messaging) ───── */
@@ -1413,7 +1413,9 @@ function fcmSendAll_(data) {
     headers: { Authorization: 'Bearer ' + at }, muteHttpExceptions: true,
     payload: JSON.stringify({ message: { token: x.token, data: d, android: { priority: 'high', ttl: data.type === 'progress' ? '300s' : '86400s' } } }) }));
   const res = UrlFetchApp.fetchAll(reqs), dead = {};
-  res.forEach((r, i) => { const c = r.getResponseCode(); if (c === 404 || (c === 400 && /UNREGISTERED|INVALID_ARGUMENT/.test(r.getContentText()))) dead[toks[i].token] = 1; else if (c >= 300) console.error('fcm ' + c + ' ' + r.getContentText().slice(0, 200)); });
+  let err = '';
+  res.forEach((r, i) => { const c = r.getResponseCode(); if (c === 404 || (c === 400 && /UNREGISTERED|INVALID_ARGUMENT/.test(r.getContentText()))) dead[toks[i].token] = 1; else if (c >= 300) { err = c + ' ' + r.getContentText().slice(0, 200); console.error('fcm ' + err); } });
+  if (data.type !== 'progress') props_().setProperty('FCM_LAST', JSON.stringify({ at: new Date().toISOString(), title: String(data.title || '').slice(0, 80), sent: toks.length - Object.keys(dead).length - (err ? 1 : 0), dead: Object.keys(dead).length, err: err }));
   if (Object.keys(dead).length) withLock_(() => props_().setProperty('FCM_TOKENS', JSON.stringify(fcmTokens_().filter(x => !dead[x.token]))));
   return toks.length - Object.keys(dead).length;
 }
