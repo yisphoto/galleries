@@ -711,8 +711,10 @@ async function uploadToR2(g, files) {
   const tick = setInterval(drawUpl, 1000), rtick = setInterval(() => upReport(), 4000);
   // באפליקציית האנדרואיד: פס התקדמות אמיתי בהתראה גם כשמעלים מהטלפון
   const appProg = () => { try { if (!window.YisApp || !YisApp.progress) return;
-    const b = UP.bytes + Object.values(UP.inflight).reduce((a, x) => a + x, 0);
-    YisApp.progress('g-' + g.id, 'מעלה: ' + (g.title || g.slug || 'גלריה'), Math.min(99, Math.floor(100 * b / (UP.total || 1))), `${UP.done} מתוך ${UP.n} תמונות`, 'admin.html#uploads'); } catch (e) {} };
+    // רק מה שבאמת הסתיים: בטלפון הדפדפן מדווח "נשלח" כבר כשהנתונים נכנסים לתור, לכן לא סופרים תמונות באמצע
+    const busy = Object.keys(UP.inflight).length;
+    YisApp.progress('g-' + g.id, 'מעלה: ' + (g.title || g.slug || 'גלריה'), Math.min(99, Math.floor(100 * UP.bytes / (UP.total || 1))),
+      `${UP.done} מתוך ${UP.n} תמונות${busy ? ` · ${busy} בדרך` : ''}`, 'admin.html#uploads'); } catch (e) {} };
   try { if (window.YisApp && YisApp.uploadStart) YisApp.uploadStart(); } catch (e) {}
   const atick = setInterval(appProg, 2000); setTimeout(appProg, 600);
 
