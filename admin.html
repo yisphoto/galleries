@@ -390,6 +390,16 @@ async function macAdd(g, pick) {
   toast('ההעלאה עברה למק וממשיכה ברקע. אפשר לסגור את הדפדפן ✓');
 }
 
+/* ───── אפליקציית האנדרואיד: רישום להתראות ───── */
+async function appFcmRegister(force) {
+  if (!window.YisApp || !YisApp.fcmToken || !T) return;
+  let tok = '';
+  for (let i = 0; i < 10 && !tok; i++) { try { tok = YisApp.fcmToken() || ''; } catch (e) {} if (!tok) await new Promise(r => setTimeout(r, 1500)); }
+  let prev = ''; try { prev = localStorage.getItem('fcmTok') || ''; } catch (e) {}
+  if (!tok || (!force && prev === tok)) return;
+  try { await call('adminFcmRegister', tok, (YisApp.deviceName && YisApp.deviceName()) || 'אנדרואיד'); try { localStorage.setItem('fcmTok', tok); } catch (e) {} } catch (e) {}
+}
+
 /* ───── זיהוי פנים: מצב + הפעלה במק ───── */
 function facesText(g) {
   const f = g && g.facesState;
@@ -843,7 +853,7 @@ function showLogin(msg) {
 async function loadAll(silent) {
   if (!silent) $('#app').innerHTML = '<div class="spinner"></div><p class="slow" id="slow"></p>';
   const t0 = Date.now(), slowT = setTimeout(() => { const el = $('#slow'); if (el) el.textContent = 'טוען… השרת של גוגל מגיב לאט כרגע'; }, 6000);
-  try { DATA = await call('adminGetData', SITE); clearTimeout(slowT); probeLocal(); await Promise.race([probeLocal(), sleep(1200)]); route(); }
+  try { DATA = await call('adminGetData', SITE); clearTimeout(slowT); probeLocal(); await Promise.race([probeLocal(), sleep(1200)]); route(); appFcmRegister(); }
   catch (e) { clearTimeout(slowT); void t0; if (String(e.message) !== 'auth') $('#app').innerHTML = `<div class="login"><div class="lcard"><div class="lt">שגיאה</div><p>${esc(e.message)}</p><button class="btn pri" onclick="loadAll()">נסו שוב</button></div></div>`; }
 }
 
@@ -1808,6 +1818,12 @@ function openSettings() {
         ${pushSupported() && Notification.permission === 'granted' && ss.get('pushOn') ? '<b style="color:var(--ok)">✓ פעיל במכשיר הזה</b>' : ''}</p>
       <div class="pickrow"><button type="button" class="btn ghost sm" id="st-push">${ic('check')}הפעלת התראות במכשיר הזה</button><button type="button" class="btn ghost sm" id="st-pusht">שליחת התראת בדיקה</button></div>
     </div>
+    <div class="fsec"><h4>התראות לאפליקציית האנדרואיד</h4>
+      <p class="finfo" style="margin-top:0">התראות אמיתיות ופס התקדמות בזמן העלאה, דרך Firebase. ${s.fcmOn ? '<b style="color:var(--ok)">✓ המפתח הועלה</b>' : '<b>עוד לא הועלה מפתח</b>'}
+        ${(s.fcmDevices || []).length ? '<br>מכשירים רשומים: ' + s.fcmDevices.map(esc).join(' · ') : ''}</p>
+      <div class="pickrow"><button type="button" class="btn ghost sm" id="st-fcmk">${ic('upload')}${s.fcmOn ? 'החלפת קובץ המפתח' : 'העלאת קובץ המפתח (JSON)'}</button>${s.fcmOn ? '<button type="button" class="btn ghost sm" id="st-fcmt">שליחת התראת בדיקה לאפליקציה</button>' : ''}</div>
+      <input type="file" id="st-fcmf" accept=".json,application/json" hidden>
+    </div>
     <div class="fsec"><h4>תיק עבודות</h4>
       <p class="finfo" style="margin-top:0">עריכת האתר ${esc((s.pfSite || '').replace(/^https:\/\//, ''))} מתוך הלשונית "תיק עבודות". ${s.pfOn ? '<b style="color:var(--ok)">✓ מחובר</b>' : '<b>לא מחובר</b>'}</p>
       <div class="frow one"><div class="fl"><label>מפתח GitHub של תיק העבודות (ארגון yehudasitbon)</label><input class="inp ltr" type="password" data-s="pfToken" placeholder="${s.pfOn ? 'השאירו ריק כדי לא לשנות' : 'github_pat_...'}" autocomplete="off"></div></div>
@@ -1856,6 +1872,21 @@ function openSettings() {
     catch (e) { fail(e); }
     b.disabled = false; b.lastChild.textContent = 'עדכון שרת מ-GitHub';
   };
+  $('#st-fcmk').onclick = () => $('#st-fcmf').click();
+  $('#st-fcmf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const txt = await f.text();
+      let k; try { k = JSON.parse(txt); } catch (x) { throw new Error('הקובץ שנבחר הוא לא JSON'); }
+      if (k.type !== 'service_account') throw new Error(k.project_info ? 'זה google-services.json – את הקובץ הזה שולחים לClaude. כאן צריך את המפתח מ-Service accounts' : 'זה לא קובץ המפתח הנכון');
+      toast('בודק את המפתח…');
+      await call('adminSaveSettings', { fcmKey: txt });
+      toast('המפתח עובד ונשמר ✓');
+      openSettings();
+      appFcmRegister(true);
+    } catch (x) { fail(x); }
+  };
+  if ($('#st-fcmt')) $('#st-fcmt').onclick = async () => { try { const r = await call('adminFcmTest'); toast(`נשלחה ל-${r.n} מכשירים`); } catch (e) { fail(e); } };
   $('#st-pusht').onclick = async () => { try { await call('adminPushTest'); toast('נשלחה. אמורה להגיע תוך חצי דקה (דרך המעלה במק)'); } catch (e) { fail(e); } };
   const drawDevs = () => call('adminDevices').then(r => {
     const box = $('#st-devs'); if (!box) return;

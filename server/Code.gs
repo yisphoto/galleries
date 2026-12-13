@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-13.1';
+const CODE_VERSION = '2026-12-13.2';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -57,7 +57,7 @@ function doPost(e) {
     getFileData, addReview, requestExtension,
     adminR2Presign, adminR2Done, adminUpReport, adminUpList, adminUpCmd, adminPairDevice, adminDevices, adminRevokeDevice, deviceHello,
     adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone, adminFacesStatus, adminFacesState,
-    adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushSubs, pushDrop,
+    adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushSubs, adminFcmRegister, adminFcmTest, fcmProgress, pushDrop,
     adminLogin, adminGetReviews, adminDeleteReview, adminPublishAll, adminGetData, adminListFolders, adminCreateFolder, adminFolderFromLink, adminFolderPhotos,
     adminSaveGallery, adminSetStatus, adminDeleteGallery, adminGetSelections, adminRefresh, adminSaveSettings,
   };
@@ -315,7 +315,8 @@ function adminGetData(t, siteUrl) {
     settings: Object.assign(publicSettings_(), { notifyEmail: s.notifyEmail || '', ghRepo: ghRepo_(), ghOn: !!props_().getProperty('GH_TOKEN'),
       r2On: r2Cfg_().on, r2Account: r2Cfg_().account, r2Bucket: r2Cfg_().bucket, r2KeySet: !!r2Cfg_().key,
       r2Close: R2_CLOSE_DAYS, r2Extend: R2_EXTEND_DAYS, r2Delete: R2_DELETE_DAYS,
-      pfOn: !!props_().getProperty('PF_TOKEN'), pfRepo: pfRepo_(), pfSite: pfSite_() }),
+      pfOn: !!props_().getProperty('PF_TOKEN'), pfRepo: pfRepo_(), pfSite: pfSite_(),
+      fcmOn: !!props_().getProperty('FCM_KEY'), fcmDevices: fcmTokens_().map(x => x.name) }),
     accountEmail: accountEmail_(),
     rootUrl: rootFolder_().getUrl(),
     dbUrl: db_().getUrl(),
@@ -559,6 +560,16 @@ function adminSaveSettings(t, s) {
     props_().setProperty('GH_TOKEN', tok);
   }
   if (s.ghRemove) props_().deleteProperty('GH_TOKEN');
+
+  // מפתח Firebase (חשבון שירות) – לשליחת התראות לאפליקציית האנדרואיד. נשמר רק בשרת
+  if (s.fcmKey) {
+    let k; try { k = JSON.parse(String(s.fcmKey)); } catch (e) { throw new Error('קובץ המפתח של Firebase לא תקין'); }
+    if (k.type !== 'service_account' || !k.project_id || !k.client_email || !/BEGIN PRIVATE KEY/.test(k.private_key || '')) throw new Error('זה לא קובץ המפתח הנכון. צריך את הקובץ מ-Service accounts ← Generate new private key');
+    props_().setProperty('FCM_KEY', JSON.stringify({ project_id: k.project_id, client_email: k.client_email, private_key: k.private_key }));
+    CacheService.getScriptCache().remove('fcm_at');
+    fcmAccess_(); // בודק שהמפתח עובד
+  }
+  if (s.fcmRemove) props_().deleteProperty('FCM_KEY');
 
   // מפתח GitHub לתיק העבודות (ארגון yehudasitbon)
   const pfTok = str_(s.pfToken, 300);
@@ -1370,6 +1381,65 @@ function pushQueue_(msg) {
     q.push(Object.assign({ at: new Date().toISOString() }, msg));
     props_().setProperty('PUSH_Q', JSON.stringify(q.slice(-20)));
   });
+  try { fcmSendAll_(Object.assign({ type: 'event' }, msg)); } catch (e) { console.error('fcm: ' + e); }
+}
+
+/* ───── התראות לאפליקציית האנדרואיד (Firebase Cloud Messaging) ───── */
+function fcmKey_() { try { return JSON.parse(props_().getProperty('FCM_KEY') || 'null'); } catch (e) { return null; } }
+function fcmTokens_() { try { return JSON.parse(props_().getProperty('FCM_TOKENS') || '[]'); } catch (e) { return []; } }
+/** טוקן גישה לגוגל (JWT חתום במפתח החשבון), נשמר במטמון 50 דקות */
+function fcmAccess_() {
+  const c = CacheService.getScriptCache(), hit = c.get('fcm_at');
+  if (hit) return hit;
+  const k = fcmKey_(); if (!k) throw new Error('אין מפתח Firebase');
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = o => Utilities.base64EncodeWebSafe(typeof o === 'string' ? o : JSON.stringify(o)).replace(/=+$/, '');
+  const head = b64({ alg: 'RS256', typ: 'JWT' }) + '.' + b64({ iss: k.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
+  const sig = Utilities.base64EncodeWebSafe(Utilities.computeRsaSha256Signature(head, k.private_key)).replace(/=+$/, '');
+  const r = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', { method: 'post', muteHttpExceptions: true,
+    payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: head + '.' + sig } });
+  if (r.getResponseCode() !== 200) throw new Error('המפתח של Firebase לא התקבל בגוגל: ' + r.getContentText().slice(0, 200));
+  const at = JSON.parse(r.getContentText()).access_token;
+  c.put('fcm_at', at, 3000);
+  return at;
+}
+/** שולח הודעת נתונים לכל המכשירים הרשומים. מכשיר שההרשמה שלו פגה – יורד מהרשימה */
+function fcmSendAll_(data) {
+  const k = fcmKey_(), toks = fcmTokens_();
+  if (!k || !toks.length) return 0;
+  const at = fcmAccess_(), d = {};
+  Object.keys(data).forEach(x => { if (data[x] != null) d[x] = String(data[x]); });
+  const reqs = toks.map(x => ({ url: 'https://fcm.googleapis.com/v1/projects/' + k.project_id + '/messages:send', method: 'post', contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + at }, muteHttpExceptions: true,
+    payload: JSON.stringify({ message: { token: x.token, data: d, android: { priority: 'high', ttl: data.type === 'progress' ? '300s' : '86400s' } } }) }));
+  const res = UrlFetchApp.fetchAll(reqs), dead = {};
+  res.forEach((r, i) => { const c = r.getResponseCode(); if (c === 404 || (c === 400 && /UNREGISTERED|INVALID_ARGUMENT/.test(r.getContentText()))) dead[toks[i].token] = 1; else if (c >= 300) console.error('fcm ' + c + ' ' + r.getContentText().slice(0, 200)); });
+  if (Object.keys(dead).length) withLock_(() => props_().setProperty('FCM_TOKENS', JSON.stringify(fcmTokens_().filter(x => !dead[x.token]))));
+  return toks.length - Object.keys(dead).length;
+}
+function adminFcmRegister(t, token, name) {
+  admin_(t);
+  token = String(token || '').trim();
+  if (!/^[\w:\-]{20,400}$/.test(token)) throw new Error('bad token');
+  withLock_(() => {
+    const list = fcmTokens_().filter(x => x.token !== token && x.name !== str_(name, 60));
+    list.push({ token: token, name: str_(name, 60) || 'אנדרואיד', at: new Date().toISOString() });
+    props_().setProperty('FCM_TOKENS', JSON.stringify(list.slice(-10)));
+  });
+  return { ok: true, fcmOn: !!fcmKey_() };
+}
+function adminFcmTest(t) {
+  admin_(t);
+  if (!fcmKey_()) throw new Error('עוד לא הועלה מפתח Firebase בהגדרות');
+  const n = fcmSendAll_({ type: 'event', title: 'בדיקת התראות ✓', body: 'אם רואים את זה – ההתראות לאפליקציה עובדות', url: 'admin.html', tag: 'test' });
+  if (!n) throw new Error('אין עדיין מכשירים רשומים. פתחו את האפליקציה בטלפון ונסו שוב');
+  return { ok: true, n: n };
+}
+/** המעלה במק מדווח התקדמות – נשלח לאפליקציה כפס התקדמות אמיתי */
+function fcmProgress(t, m) {
+  admin_(t);
+  m = m || {};
+  return { n: fcmSendAll_({ type: 'progress', tag: str_(m.tag, 60), title: str_(m.title, 120), pct: Math.max(0, Math.min(100, +m.pct || 0)), text: str_(m.text, 200), url: str_(m.url, 200) }) };
 }
 /** המעלה במק מפרסם את המפתח הציבורי שלו */
 function pushSetup(t, pub) {

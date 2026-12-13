@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -371,6 +371,15 @@ async function pushSubsCached() {
 }
 async function progressPush(j, s) {
   const total = s.total || 1, pct = Math.min(99, Math.floor(100 * (s.bytes || 0) / total));
+  // לאפליקציית האנדרואיד: פס התקדמות אמיתי, כל 5% (דרך השרת)
+  const st5 = Math.floor(pct / 5);
+  if (!j._fcmOff && (j._fp === undefined || (st5 > j._fp && Date.now() - (j._fpT || 0) > 15000))) {
+    j._fp = st5; j._fpT = Date.now();
+    const left0 = s.speed > 0 ? Math.ceil((total - s.bytes) / s.speed / 60) : 0;
+    api('fcmProgress', { tag: 'g-' + j.galleryId, title: 'מעלה: ' + j.title, pct, url: 'admin.html#uploads',
+      text: `${s.done} מתוך ${s.n} תמונות${left0 ? ` · עוד כ־${left0} דק׳` : ''}` })
+      .then(r => { if (r && r.n === 0) j._fcmOff = true; }).catch(() => {});
+  }
   const step = Math.floor(pct / 10);
   if (j._pp !== undefined && (step <= j._pp || Date.now() - (j._ppT || 0) < 40000)) return;
   if (j._pp === undefined && pct > 95) return;
