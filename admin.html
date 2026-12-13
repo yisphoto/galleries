@@ -713,7 +713,8 @@ async function uploadToR2(g, files) {
   const appProg = () => { try { if (!window.YisApp || !YisApp.progress) return;
     const b = UP.bytes + Object.values(UP.inflight).reduce((a, x) => a + x, 0);
     YisApp.progress('g-' + g.id, 'מעלה: ' + (g.title || g.slug || 'גלריה'), Math.min(99, Math.floor(100 * b / (UP.total || 1))), `${UP.done} מתוך ${UP.n} תמונות`, 'admin.html#uploads'); } catch (e) {} };
-  const atick = setInterval(appProg, 2000); appProg();
+  try { if (window.YisApp && YisApp.uploadStart) YisApp.uploadStart(); } catch (e) {}
+  const atick = setInterval(appProg, 2000); setTimeout(appProg, 600);
 
   // מוסיפים תמונה ל-manifest ושומרים כל כמה תמונות, כך שגם אם ההעלאה נעצרה, מה שעלה כבר מופיע בגלריה
   const secOf = title => { let s = man.sections.find(x => (x.title || '') === title); if (!s) { s = { title, items: [] }; man.sections.push(s); } return s; };
@@ -774,7 +775,7 @@ async function uploadToR2(g, files) {
   };
   await Promise.all([worker(), worker(), worker()]);
   clearInterval(tick); clearInterval(rtick); clearInterval(atick);
-  try { if (window.YisApp && UP.final !== 'done') YisApp.cancel('g-' + g.id); } catch (e) {}
+  try { if (window.YisApp && YisApp.uploadEnd) YisApp.uploadEnd(); } catch (e) {}
   if (manDirty || UP.done) await saveManifest();
   UP.final = UP.stopped ? 'stopped' : UP.failed.length && !UP.done ? 'error' : 'done'; UP.cur = '';
   await upReport();
