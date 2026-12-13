@@ -819,14 +819,16 @@ function confirmBox(title, html, okLabel, danger) {
 function showLogin(msg) {
   $('#app').innerHTML = `<div class="login"><form class="lcard" id="lf">
     <div class="lt">ניהול גלריות</div><p>הזינו את סיסמת הניהול</p>
-    <input class="inp" type="password" id="lp" autocomplete="current-password" autofocus>
+    <input class="inp ltr" type="password" id="lp" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin:-4px 0 12px;cursor:pointer"><input type="checkbox" id="lshow">הצגת הסיסמה</label>
     <button class="btn pri wide" id="lb">כניסה</button>
     <div class="err" id="le">${esc(msg || '')}</div></form></div>`;
+  $('#lshow').onchange = e => { $('#lp').type = e.target.checked ? 'text' : 'password'; };
   $('#lf').onsubmit = async e => {
     e.preventDefault();
     const b = $('#lb'); b.disabled = true; $('#le').textContent = '';
     try {
-      const r = await api('adminLogin', $('#lp').value);
+      const r = await api('adminLogin', $('#lp').value.trim());
       if (r.error) {
         $('#le').textContent = { wrong:'הסיסמה שגויה', toomany:'יותר מדי ניסיונות. נסו שוב בעוד 15 דקות.',
           setpassword:'עדיין לא נקבעה סיסמת ניהול. בקובץ Code.gs בגוגל, שנו את ADMIN_PASSWORD בשורה הראשונה (לפחות 6 תווים), שמרו ופרסו גרסה חדשה.' }[r.error] || r.error;
