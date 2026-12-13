@@ -8,7 +8,7 @@
  *     אפשר לשנות אותה אחר כך גם מתוך מסך ההגדרות.
  */
 const ADMIN_PASSWORD = 'CHANGE_ME'; // בשרת עצמו נשארת הסיסמה שלך – העדכון האוטומטי לא נוגע בשורה הזו
-const CODE_VERSION = '2026-12-12.2';
+const CODE_VERSION = '2026-12-13.1';
 
 /* ───────── הגדרות מתקדמות (לא חובה לגעת) ───────── */
 const ROOT_FOLDER_NAME   = 'גלריות ללקוחות'; // שם התיקייה הראשית שתיווצר בדרייב
@@ -57,7 +57,7 @@ function doPost(e) {
     getFileData, addReview, requestExtension,
     adminR2Presign, adminR2Done, adminUpReport, adminUpList, adminUpCmd, adminPairDevice, adminDevices, adminRevokeDevice, deviceHello,
     adminPfLoad, adminPfBlob, adminPfCommit, adminPfMark, adminCreateShare, adminSelfUpdate, adminServerInfo, adminRemoteDevices, adminRemote, adminRemoteResult, remotePull, remoteDone, adminFacesStatus, adminFacesState,
-    adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushDrop,
+    adminPushKey, adminPushSubscribe, adminPushTest, pushSetup, pushPull, pushSubs, pushDrop,
     adminLogin, adminGetReviews, adminDeleteReview, adminPublishAll, adminGetData, adminListFolders, adminCreateFolder, adminFolderFromLink, adminFolderPhotos,
     adminSaveGallery, adminSetStatus, adminDeleteGallery, adminGetSelections, adminRefresh, adminSaveSettings,
   };
@@ -1392,6 +1392,8 @@ function adminPushSubscribe(t, sub, name) {
 }
 function adminPushTest(t) { admin_(t); pushQueue_({ title: 'בדיקת התראות ✓', body: 'אם רואים את זה – ההתראות עובדות', url: 'admin.html' }); return { ok: true }; }
 /** המעלה במק אוסף את ההודעות שמחכות ואת רשימת המכשירים */
+/** רשימת המכשירים להתראות (המעלה במק שולח התראות התקדמות ישירות) */
+function pushSubs(t) { admin_(t); return { subs: pushSubs_() }; }
 function pushPull(t) {
   admin_(t);
   let q = [];

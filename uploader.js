@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -360,6 +360,27 @@ async function report(j, first) {
   const r = await api('adminUpReport', { uid: j.id, device: CFG.device || os.hostname(), galleryId: j.galleryId, title: j.title, done: s.done, n: s.n,
     bytes: s.bytes, total: s.total, speed: s.speed, failed: s.failed, cur: s.cur, state: map[j.state] || 'uploading', started: j.started || j.created, first: !!first });
   if (r && r.cmd) { log('remote cmd', j.id, r.cmd); command(j.id, r.cmd); }
+  if (j.state === 'uploading') progressPush(j, s).catch(e => log('progress push', e.message));
+}
+
+/* התראה אחת בטלפון שמתעדכנת במקום (בשקט) כל 10% – מגיעה גם לשעון */
+let SUBS = null, SUBS_T = 0;
+async function pushSubsCached() {
+  if (!SUBS || Date.now() - SUBS_T > 600000) { SUBS = (await api('pushSubs')).subs || []; SUBS_T = Date.now(); }
+  return SUBS;
+}
+async function progressPush(j, s) {
+  const total = s.total || 1, pct = Math.min(99, Math.floor(100 * (s.bytes || 0) / total));
+  const step = Math.floor(pct / 10);
+  if (j._pp !== undefined && (step <= j._pp || Date.now() - (j._ppT || 0) < 40000)) return;
+  if (j._pp === undefined && pct > 95) return;
+  j._pp = step; j._ppT = Date.now();
+  const subs = await pushSubsCached(); if (!subs.length) return;
+  const bar = '▰'.repeat(Math.round(pct / 10)) + '▱'.repeat(10 - Math.round(pct / 10));
+  const left = s.speed > 0 ? Math.ceil((total - s.bytes) / s.speed / 60) : 0;
+  const msg = { title: 'מעלה: ' + j.title, body: `${bar} ${pct}%\n${s.done} מתוך ${s.n} תמונות${left ? ` · עוד כ־${left} דק׳` : ''}`,
+    tag: 'g-' + j.galleryId, silent: true, url: 'admin.html#uploads' };
+  for (const sub of subs) { try { const st = await sendPush(sub, msg); if (st === 404 || st === 410) SUBS = null; } catch (e) {} }
 }
 // גם עבודות מושהות מדווחות מדי פעם, כדי שאפשר יהיה לחדש אותן מהטלפון
 setInterval(() => { Q.jobs.filter(j => j.state === 'paused' || j.state === 'queued').slice(-3).forEach(j => report(j).catch(() => {})); }, 25000).unref();

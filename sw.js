@@ -14,7 +14,7 @@ self.addEventListener('push', e => {
   try { m = e.data ? e.data.json() : {}; } catch (err) { m = { body: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(m.title || 'ניהול צילום', {
     body: m.body || '', icon: 'icon-192.png', badge: 'icon-192.png', dir: 'rtl', lang: 'he',
-    tag: m.tag || undefined, renotify: !!m.tag, data: { url: m.url || 'admin.html' },
+    tag: m.tag || undefined, renotify: !!m.tag && !m.silent, silent: !!m.silent, data: { url: m.url || 'admin.html' },
   }));
 });
 self.addEventListener('notificationclick', e => {
