@@ -7,7 +7,7 @@
  * ════════════════════════════════════════════════════════════════
  */
 'use strict';
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const UPDATE_URL = 'https://yisphoto.github.io/galleries/uploader.js';
 
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), http = require('http'), https = require('https');
@@ -192,15 +192,26 @@ const LIM = {
     }
   },
 };
+let calT = null;
 function calibrate() {
   if (CFG.maxMBps > 0) { LIM.rate = CFG.maxMBps * 1e6; return; }
   if (CFG.maxMBps === 0) { LIM.rate = 0; return; } // 0 = בלי הגבלה
+  // מודדים רק מהרגע שבאמת יוצאים נתונים (קריאה מכונן והקטנת התמונות בהתחלה לא נספרות),
+  // 30 שניות בלי הגבלה, ואז מגבילים ל-70%. חוזרים על המדידה כל 15 דקות – המהירות בבית משתנה
+  clearTimeout(calT);
   LIM.rate = 0;
-  const s0 = LIM.sent, t0 = Date.now();
-  setTimeout(() => {
-    const measured = (LIM.sent - s0) / ((Date.now() - t0) / 1000);
-    if (measured > 0) { LIM.rate = Math.max(250e3, measured * (CFG.share || 0.7)); log('speed', (measured / 1e6).toFixed(2), 'MB/s → limit', (LIM.rate / 1e6).toFixed(2)); }
-  }, 25000).unref();
+  const s0 = LIM.sent;
+  const waitStart = () => {
+    if (LIM.sent === s0) { calT = setTimeout(waitStart, 1000); calT.unref(); return; }
+    const s1 = LIM.sent, t1 = Date.now();
+    calT = setTimeout(() => {
+      const measured = (LIM.sent - s1) / ((Date.now() - t1) / 1000);
+      if (measured > 0) { LIM.rate = Math.max(1e6, measured * (CFG.share || 0.7)); log('speed', (measured / 1e6).toFixed(2), 'MB/s → limit', (LIM.rate / 1e6).toFixed(2)); }
+      calT = setTimeout(() => { if (Q.jobs.some(j => j.state === 'uploading')) calibrate(); }, 15 * 60e3); calT.unref();
+    }, 30000);
+    calT.unref();
+  };
+  waitStart();
 }
 
 /* ───── העלאה ───── */
