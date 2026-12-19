@@ -911,9 +911,11 @@ async function fetchFile(it, tries) {
         if (r.ok) { KEYOK = true; return new Uint8Array(await r.arrayBuffer()); }
         // מפתח חסום/לא תקין – ממשיכים בדרכים האחרות, בלי לנסות שוב את המפתח
         if ((r.status === 400 || r.status === 403) && KEYOK === null) KEYOK = false;
-        else if (r.status !== 404) throw new Error('http ' + r.status);
+        // 403/429 אחרי שהמפתח כבר עבד = גוגל הגביל הורדות של הקובץ הזה (מכסת הורדות). ממשיכים לדרכים האחרות – דרך השרת זה עובד
+        else if (r.status !== 404 && r.status !== 403 && r.status !== 429) throw new Error('http ' + r.status);
+        else if (r.status !== 404) it._quota = true;
       }
-      if (DIRECT !== false) { const d = await fetchDirect(it); if (d) return d; }
+      if (DIRECT !== false && !it._quota) { const d = await fetchDirect(it); if (d) return d; }
       const f = await api('getFileData', SLUG, st.token, it.id);
       if (!f || f.error || !f.b64) throw new Error((f && f.error) || 'nodata');
       const r = await fetch('data:application/octet-stream;base64,' + f.b64);
