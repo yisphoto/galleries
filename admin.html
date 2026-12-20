@@ -85,7 +85,7 @@ select.inp{padding:0 10px}
 .selb{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:4px 10px;border-radius:999px;background:#eaf5ee;color:var(--ok);font-size:12px;font-weight:500;cursor:pointer}
 .selb svg{width:13px;height:13px}
 .gcard{container-type:inline-size}
-.gacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 36px;gap:6px;margin-top:auto;padding-top:6px}
+.gacts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) 36px;gap:6px;margin-top:auto;padding-top:6px}
 .gacts .btn{min-width:0;padding:0 8px;gap:5px;overflow:hidden}
 .gacts .btn .bt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gacts .btn svg{flex:none}
@@ -292,6 +292,7 @@ const ICONS = {
   plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   folder:'<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   ext:'<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
@@ -1351,6 +1352,7 @@ function renderCards() {
         ${g.submitted ? `<span class="selb" data-a="sel">${ic('check')}התקבלה בחירה${g.submitted > 1 ? ` (${g.submitted})` : ''}</span>` : ''}
         <div class="gacts">
           <button class="btn ghost sm" data-a="copy" title="קישור">${ic('link')}<span class="bt">קישור</span></button>
+          <button class="btn ghost sm" data-a="msg" title="הודעה ללקוח">${ic('send')}<span class="bt">הודעה</span></button>
           <button class="btn ghost sm" data-a="edit" title="עריכה">${ic('edit')}<span class="bt">עריכה</span></button>
           <button class="btn ghost sm" data-a="sel" title="בחירות">${ic('heart')}<span class="bt">בחירות</span></button>
           <button class="btn ghost sm more" data-a="more" title="עוד">${ic('more')}</button>
@@ -1361,7 +1363,7 @@ function renderCards() {
     const a = e.target.closest('[data-a]'); if (!a) return;
     const g = DATA.galleries.find(x => x.id === c.dataset.id);
     ({ open: () => window.open(galUrl(g.slug), '_blank'), copy: () => copy(galUrl(g.slug), 'הקישור הועתק'),
-       edit: () => openEditor(g), sel: () => openSelections(g), more: () => openMore(g) })[a.dataset.a]();
+       msg: () => clientMessage(g), edit: () => openEditor(g), sel: () => openSelections(g), more: () => openMore(g) })[a.dataset.a]();
   }));
 }
 
@@ -1742,6 +1744,35 @@ async function openSelections(g) {
     } catch (e) { fail(e); }
     b.disabled = false;
   });
+}
+
+/* ───── הודעה מוכנה ללקוח (וואטסאפ / העתקה) ───── */
+function clientMessageText(g) {
+  const url = g.shareUrl || galUrl(g.slug);
+  let until = '';
+  if (g.expires) { try { until = new Date(/^\d{4}-\d{2}-\d{2}$/.test(g.expires) ? g.expires + 'T12:00:00' : g.expires).toLocaleDateString('he-IL', { day: 'numeric', month: 'long' }); } catch (e) {} }
+  return `היי\nהתמונות שלכם מוכנות🤩\nמוזמנים לצפות ולהוריד אותן בקישור הבא:\n${url}\n\nשימו ❤️: \n`
+    + (until ? `התמונות נמצאות באתר עד ה-${until}, כדאי להוריד אותן לפני כן.` : 'התמונות נמצאות באתר לזמן מוגבל, כדאי להוריד אותן בהקדם.')
+    + `\nנפגש בשמחות🤍`;
+}
+function clientMessage(g) {
+  const txt = clientMessageText(g);
+  const box = document.createElement('div');
+  box.className = 'shbox';
+  box.innerHTML = `<div class="shin"><div class="vname" style="margin-bottom:10px">הודעה ל${esc(g.client || 'לקוח')}</div>
+    <textarea class="inp" id="cm-t" rows="9" style="width:100%;margin-bottom:12px;line-height:1.5">${esc(txt)}</textarea>
+    <div class="inline" style="flex-wrap:wrap;gap:8px">
+      <button class="btn sm" data-x="wa">שליחה בוואטסאפ</button>
+      ${navigator.share ? '<button class="btn ghost sm" data-x="share">שיתוף…</button>' : ''}
+      <button class="btn ghost sm" data-x="copy">העתקה</button>
+      <button class="btn ghost sm" data-x="close">סגירה</button></div></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove(), val = () => $('#cm-t', box).value;
+  box.onclick = e => { if (e.target === box) close(); };
+  $('[data-x=close]', box).onclick = close;
+  $('[data-x=copy]', box).onclick = () => copy(val(), 'ההודעה הועתקה');
+  $('[data-x=wa]', box).onclick = () => { window.open('https://wa.me/?text=' + encodeURIComponent(val()), '_blank'); };
+  if ($('[data-x=share]', box)) $('[data-x=share]', box).onclick = () => navigator.share({ text: val() }).catch(() => {});
 }
 
 // חלון עם הקישור לבחירה – העתקה / וואטסאפ / פתיחה
