@@ -265,6 +265,12 @@ h5{font-size:14px;font-weight:600;margin:18px 0 6px}
 .secrow:last-child{border-bottom:0}
 .secrow .sn{width:22px;color:#999;font-size:13px}
 .rml svg{width:18px;height:18px;flex:none;opacity:.6}
+.pfbar{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:10px;background:#1a1a1a;color:#fff;padding:10px 12px 10px 18px;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:14px;max-width:calc(100vw - 24px)}
+.pfbar[hidden]{display:none}
+.pfbar #pfbt{white-space:nowrap}
+.pfbar .btn{white-space:nowrap;flex:none}
+.pfbar .btn.pri{background:#fff;color:#1a1a1a;border-color:#fff}
+.pfbar .btn.light{background:transparent;color:#fff;border-color:rgba(255,255,255,.3)}
 </style>
 </head>
 <body>
@@ -881,8 +887,13 @@ async function renderPortfolio(view) {
       <div class="brand">תיק עבודות<small>${esc((s.pfSite || '').replace(/^https:\/\//, ''))}</small></div>
       ${s.pfOn ? `<a class="btn ghost" href="${esc(s.pfSite)}" target="_blank" rel="noopener">${ic('link')}<span class="lbl">לאתר</span></a>` : ''}
     </div></header>
-    <div class="wrap" id="pfw"><div class="spinner"></div></div>`;
-  $('#pbk').onclick = () => { location.hash = ''; };
+    <div class="wrap" id="pfw"><div class="spinner"></div></div>
+    <div class="pfbar" id="pfbar" hidden><span id="pfbt">יש שינויים שלא נשמרו</span>
+      <button class="btn light sm" id="pfbx">ביטול השינויים</button><button class="btn pri sm" id="pfbs">שמירה</button></div>`;
+  $('#pbk').onclick = () => { if (pfDirty() && !confirm('יש שינויים שלא נשמרו. לצאת בלי לשמור?')) return; PF_P = null; PF = null; location.hash = ''; };
+  $('#pfbs').onclick = pfSaveNow;
+  $('#pfbx').onclick = () => { if (!confirm('לבטל את כל השינויים מאז השמירה האחרונה?')) return; PF_P = null; PF = null; renderPortfolio(); };
+  pfBarUI();
   if (!s.pfOn) {
     $('#pfw').innerHTML = `<div class="empty"><h3>תיק העבודות עוד לא מחובר</h3><p class="note" style="margin:10px 0 18px">צריך להדביק בהגדרות את מפתח ה-GitHub של הארגון yehudasitbon.</p><button class="btn pri" id="pgo">${ic('gear')}פתיחת ההגדרות</button></div>`;
     $('#pgo').onclick = openSettings;
@@ -893,24 +904,44 @@ async function renderPortfolio(view) {
   if (m) drawPfAlbum(m[1], m[2]); else drawPfHome();
 }
 
-/* שמירה: commit אחד ב-GitHub. האתר מתעדכן תוך דקה-שתיים */
-let pfBusy = false;
+/* שמירה: השינויים נאספים כאן, ונשמרים ב-GitHub (commit אחד) רק כשלוחצים "שמירה". האתר מתעדכן תוך דקה-שתיים */
+let pfBusy = false, PF_P = null;
+const pfDirty = () => !!(PF_P && PF_P.msgs.length);
+function pfBarUI() {
+  const b = $('#pfbar'); if (!b) return;
+  b.hidden = !pfDirty();
+  if (pfDirty()) $('#pfbt').textContent = PF_P.msgs.length === 1 ? 'שינוי אחד לא נשמר' : `${PF_P.msgs.length} שינויים לא נשמרו`;
+}
 async function pfSave(message, files, deletes) {
+  PF_P = PF_P || { msgs: [], files: [], deletes: [] };
+  PF_P.msgs.push(message);
+  (files || []).forEach(f => PF_P.files.push(f));
+  (deletes || []).forEach(d => PF_P.deletes.push(d));
+  pfBarUI();
+}
+async function pfSaveNow() {
+  if (!pfDirty() || pfBusy) return;
   pfBusy = true;
+  const b = $('#pfbs'); if (b) { b.disabled = true; b.textContent = 'שומר…'; }
+  const msgs = PF_P.msgs, msg = msgs.length === 1 ? msgs[0] : `${msgs.length} שינויים: ` + [...new Set(msgs)].slice(0, 6).join(', ');
   try {
-    await call('adminPfCommit', files || [], deletes || [], PF.data, message);
+    await call('adminPfCommit', PF_P.files, [...new Set(PF_P.deletes)], PF.data, msg);
+    PF_P = null;
     toast('נשמר ✓ האתר יתעדכן תוך 1–2 דקות');
   } catch (e) {
     fail(e);
-    PF = null; // טוענים מחדש את המצב האמיתי
-    await renderPortfolio();
-  } finally { pfBusy = false; }
+  } finally {
+    pfBusy = false;
+    if (b) { b.disabled = false; b.textContent = 'שמירה'; }
+    pfBarUI();
+  }
 }
+window.addEventListener('beforeunload', e => { if (pfDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
 function drawPfHome() {
   const d = PF.data, cats = d.categories, hero = d.hero || [];
   $('#pfw').innerHTML = `
-    <div class="toolbar"><div class="summary">הסדר כאן הוא הסדר באתר. כל שינוי נשמר מיד ומתפרסם תוך דקה-שתיים.</div>
+    <div class="toolbar"><div class="summary">הסדר כאן הוא הסדר באתר. עושים את כל השינויים, ובסוף לוחצים "שמירה" למטה.</div>
       <button class="btn pri" id="pcat">${ic('plus')}קטגוריה חדשה</button></div>
     <div class="pfsec"><div class="pfh"><div><b>תמונות מסך הפתיחה</b><span class="note"> · מתחלפות בראש האתר. מוסיפים מתוך אלבום (★)</span></div></div>
       <div class="pfhero">${hero.length ? hero.map((h, i) => `<div class="pfhi"><img src="${esc(pfImg(h.t))}" loading="lazy" alt=""><button class="pfx" data-hr="${i}" title="הסרה">×</button></div>`).join('') : '<span class="note">אין תמונות</span>'}</div></div>
@@ -1010,11 +1041,14 @@ async function pfUploadPhotos(cat, album, files, isNew, keepOrder) {
     album.photos.push(...added);
     if (isNew) cat.albums.push(album);
     $('#pfpt').textContent = 'שומר באתר…';
-    await call('adminPfCommit', files2, [], PF.data, (isNew ? 'אלבום חדש: ' : 'תמונות חדשות: ') + album.title);
+    // ההעלאה נשמרת מיד (כדי שהתמונות יופיעו), יחד עם כל השינויים שחיכו לשמירה
+    const pend = PF_P || { msgs: [], files: [], deletes: [] };
+    await call('adminPfCommit', pend.files.concat(files2), [...new Set(pend.deletes)], PF.data, (isNew ? 'אלבום חדש: ' : 'תמונות חדשות: ') + album.title);
+    PF_P = null; pfBarUI();
     closeModal(); toast('נשמר ✓ האתר יתעדכן תוך 1–2 דקות');
     return true;
   } catch (e) {
-    closeModal(); fail(e); PF = null; return false;
+    closeModal(); fail(e); PF = null; PF_P = null; return false;
   } finally { pfBusy = false; }
 }
 
